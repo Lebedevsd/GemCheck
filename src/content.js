@@ -12,7 +12,7 @@
     if (p.includes('delirium-orbs')) return 'delirium';
     if (p.includes('currency')) return 'catalysts';
     if (p.includes('essences'))      return 'essences';
-    if (p.includes('astrolabes'))      return 'astrolabes';
+    // Astrolabes page: no panel — the tab is hidden (see HARVEST_TABS in data.js).
     if (p.includes('forbidden-jewels')) return 'fjewels';
     if (p.includes('fragments'))        return 'bosses';
     if (p.includes('invitations'))      return 'bosses';
@@ -360,19 +360,35 @@
     [title].help { cursor: help; text-decoration: underline dotted; text-underline-offset: 3px; }
 
     /* ── Bosses ── */
-    .bhd {
-      appearance: none; background: none; border: 0; cursor: pointer; text-align: left;
-      width: 100%; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap;
+    .btbl { padding-top: 6px; padding-bottom: 6px; }
+    .bhead, .brow { display: grid; grid-template-columns: 14px 1fr 86px 86px; align-items: center; gap: 8px; }
+    .bhead { padding: 0 8px 4px; margin: 0 -8px; border-bottom: 1px solid var(--gc-line); }
+    .bsort {
+      appearance: none; background: none; border: 0; cursor: pointer; padding: 2px 0;
+      font-size: 12px; color: var(--gc-text-2); text-align: right; white-space: nowrap;
     }
-    .bname { font-size: 14px; font-weight: 650; }
-    .bverdict { font-size: 12px; color: var(--gc-text-2); margin-left: auto; font-weight: 600; }
-    .chev { font-size: 13px; line-height: 1; color: var(--gc-text-2); display: inline-block; transition: transform .15s; }
-    .collapsed .chev { transform: rotate(-90deg); }
-    .collapsed .bbody { display: none; }
+    .bsort.bh-name { grid-column: 2; text-align: left; }
+    .bsort:hover, .bsort.on { color: var(--gc-text); }
+    .bsort.on { font-weight: 600; }
+    .bitem { border-bottom: 1px solid var(--gc-line); }
+    .bitem:last-child { border-bottom: 0; }
+    .brow {
+      appearance: none; background: none; border: 0; cursor: pointer; text-align: left;
+      width: calc(100% + 16px); padding: 5px 8px; margin: 0 -8px; border-radius: 6px;
+    }
+    .brow:hover { background: color-mix(in srgb, var(--gc-line) 55%, transparent); }
+    .bname { font-size: 13px; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .bc { display: flex; flex-direction: column; align-items: flex-end; font-size: 13px; font-weight: 600; padding: 1px 4px; border-radius: 4px; }
+    .bc.top { background: var(--gc-line); }
+    .be { font-size: 11px; font-weight: 400; color: var(--gc-text-2); white-space: nowrap; }
+    .chev { font-size: 12px; line-height: 1; color: var(--gc-text-2); display: inline-block; transition: transform .15s; }
+    .open .chev { transform: rotate(90deg); }
+    .bbody { padding: 0 0 10px 22px; }
+    .bbody[hidden] { display: none; }
     .bcols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
     .bcol { min-width: 0; }
-    .bcol-title { font-size: 12px; font-weight: 600; color: var(--gc-text-2); padding-bottom: 3px; margin-top: 10px; border-bottom: 1px solid var(--gc-line); }
-    .blabel { font-size: 12px; color: var(--gc-text-2); margin: 10px 0 3px; }
+    .bcol-title { font-size: 12px; font-weight: 600; color: var(--gc-text-2); padding-bottom: 3px; margin-top: 4px; border-bottom: 1px solid var(--gc-line); }
+    .blabel { font-size: 12px; color: var(--gc-text-2); margin: 8px 0 2px; }
     .blabel .sub { margin-left: 4px; }
     .bsum { font-size: 12px; color: var(--gc-text-2); margin: 4px 0 4px; }
     .bsum b { color: var(--gc-text); font-weight: 600; }
@@ -565,7 +581,6 @@
     catalysts:  { name: 'Catalysts',     noun: 'catalyst' },
     essences:   { name: 'Essences',      noun: 'essence of the same tier' },
     delirium:   { name: 'Delirium Orbs', noun: 'Delirium Orb' },
-    astrolabes: { name: 'Astrolabes',    noun: 'astrolabe' },
   };
 
   // Uses the loader's per-item `swap` flag (a swap always returns a different
@@ -654,36 +669,42 @@
 
   // ─── Forbidden tab ────────────────────────────────────────────────────────
   function renderFJewelsHtml(data) {
-    if (!data || (!data.flame.all && !data.flesh.all)) {
+    if (!data || (!data.flame.uber && !data.flesh.uber)) {
       return '<div class="empty">No Forbidden Jewel prices for this league yet.</div>';
     }
-    const hidden = HIDDEN_ASCENDANCIES.size;
+    const uberOnly = [...HIDDEN_ASCENDANCIES].join(', ');
+    const tip = 'Estimate for an unidentified jewel: every passive equally likely.\n'
+      + `The ${HIDDEN_ASCENDANCIES.size} Uber-only passives (${uberOnly}) drop only from `
+      + 'Uber Exarch (Flame) / Uber Eater (Flesh).';
     function countNote(s) {
       return s.priced != null && s.total != null && s.priced < s.total ? ` <span class="sub">${s.priced} of ${s.total} priced</span>` : '';
     }
-    function row(label, title, s) {
-      return `<tr><td${title ? ` title="${escHtml(title)}"` : ''}>${title ? `<span class="help" title="${escHtml(title)}">${label}</span>` : label}${countNote(s)}</td>`
-        + `<td>${fmtD(s.avg)}</td><td>${fmtD(s.sigma)}</td><td>${fmtD(s.min)}</td><td>${fmtD(s.max)}</td></tr>`;
-    }
-    function block(label, both) {
-      const s = both.all, sv = both.visible;
+    function row(label, s) {
       if (!s) return '';
+      return `<tr><td><span class="help" title="${escHtml(tip)}">${label}</span>${countNote(s)}</td>`
+        + `<td><b>${fmtD(s.median)}</b></td><td>${fmtD(s.avg)}</td><td>${fmtD(s.min)}</td><td>${fmtD(s.max)}</td></tr>`;
+    }
+    function block(label, st) {
+      const head = st.normal || st.uber;
+      if (!head) return '';
       return '<div class="sec half">'
         + `<div class="vline"><span class="vtitle">${escHtml(label)}</span>`
-        + `<span class="vval"><span class="sep">Average</span> <span class="num hl">${fmtD(s.avg)}</span></span></div>`
-        + '<table class="tbl"><thead><tr><th></th><th>Average</th>'
-        + '<th><span class="help" title="How far prices usually sit from the average. A big spread means a few very expensive passives pull the average up.">Spread</span></th>'
+        + `<span class="vval"><span class="sep">Typical, normal boss</span> <span class="num hl">${fmtD(head.median)}</span></span></div>`
+        + '<table class="tbl"><thead><tr><th></th>'
+        + '<th><span class="help" title="Half the passives sell for more, half for less.">Typical</span></th>'
+        + '<th><span class="help" title="What a random unidentified jewel is worth on average. A few very expensive passives pull it up.">Average</span></th>'
         + '<th>Cheapest</th><th>Priciest</th></tr></thead><tbody>'
-        + row('All passives', '', s)
-        + (sv ? row('Obtainable only', `Leaves out ${hidden} passives you can\u2019t get in game.`, sv) : '')
+        + row('From a normal boss', st.normal)
+        + row('From an Uber boss', st.uber)
         + '</tbody></table></div>';
     }
-    return '<div class="sec full"><div class="sub">What a Forbidden Flame or Flesh sells for, averaged over every passive it can roll. Prices in divines.</div></div>'
+    return '<div class="sec full"><div class="sub">What an unidentified Forbidden Flame or Flesh is worth, if every passive is equally likely. Estimate, in divines.</div></div>'
       + block('Forbidden Flame', data.flame) + block('Forbidden Flesh', data.flesh);
   }
 
   // ─── Bosses tab ───────────────────────────────────────────────────────────
-  function renderBossesHtml(bossResults) {
+  // ui: { sort: 'best'|'name'|'normal'|'uber', dir: -1|1, open: boss id|null }
+  function renderBossesHtml(bossResults, ui) {
     function signed(v) {
       return `<span class="num ${v > 0 ? 'pos' : v < 0 ? 'neg' : ''}">${fmtSigned(v)}</span>`;
     }
@@ -713,11 +734,20 @@
       }
       return `class="drow"${extraTitle ? ` title="${escHtml(d.name + '\n' + extraTitle)}"` : ''}`;
     }
-    function dropRow(d, extraTitle) {
+    const EST_TIP = 'Estimate for an unidentified jewel: the average over its passives, each equally likely. Uber kills can also drop the 7 Uber-only passives.';
+    // `alt` = the same drop priced for the other version (bonus drops are
+    // shared, but Forbidden jewels are worth more from an Uber kill).
+    function dropRow(d, extraTitle, alt) {
+      const est = d.est || (alt && alt.est);
+      const price = d.price > 0 ? fmtC(d.price) : 'no price';
+      const both = alt && fmtC(alt.price) !== fmtC(d.price);
       return `<div ${dropAttrs(d, extraTitle)}>`
         + (d.rate != null ? `<span class="rate num">${pct(d.rate)}</span>` : '<span class="rate" title="Drop rate unknown">?</span>')
         + `<span class="dn" title="${escHtml(d.name)}">${escHtml(d.name)}</span>`
-        + `<span class="dp num">${d.price > 0 ? fmtC(d.price) : 'no price'}</span>`
+        + (est ? `<span class="tag help" title="${escHtml(EST_TIP)}">est.</span>` : '')
+        + (both
+          ? `<span class="dp num" title="Normal \u00b7 Uber">${price} \u00b7 ${alt.price > 0 ? fmtC(alt.price) : 'no price'}</span>`
+          : `<span class="dp num">${price}</span>`)
         + '</div>';
     }
     function leftOut(result) {
@@ -737,37 +767,75 @@
         + leftOut(result)
         + '</div>';
     }
-    const best = r => Math.max(r.normal ? r.normal.netEv : -Infinity, r.uber ? r.uber.netEv : -Infinity);
-    const sorted = [...bossResults].sort((a, b) => best(b) - best(a));
+    const profit = (r, v) => (r[v] ? r[v].netEv : null);
+    const best = r => Math.max(profit(r, 'normal') ?? -Infinity, profit(r, 'uber') ?? -Infinity);
+    const sort = (ui && ui.sort) || 'best';
+    const dir = (ui && ui.dir) || -1;
+    const keyOf = r => (sort === 'name' ? r.boss.label : sort === 'best' ? best(r) : (profit(r, sort) ?? -Infinity));
+    const sorted = bossResults.map((r, i) => ({ ...r, i })).sort((a, b) => {
+      const ka = keyOf(a), kb = keyOf(b);
+      if (sort === 'name') return dir * String(ka).localeCompare(String(kb));
+      return dir * (ka - kb) || a.boss.label.localeCompare(b.boss.label);
+    });
 
-    const secs = sorted.map(({ boss, normal, uber }) => {
+    // The single most profitable cell in the table gets highlighted.
+    let top = null;
+    for (const r of bossResults) {
+      for (const v of ['normal', 'uber']) {
+        const p = profit(r, v);
+        if (p != null && p > 0 && (!top || p > top.p)) top = { r, v, p };
+      }
+    }
+
+    function cell(r, v) {
+      const res = r[v];
+      if (!res) return '<span class="bc"><span class="sub">\u2014</span></span>';
+      const isTop = top && top.r.boss === r.boss && top.v === v;
+      const entry = res.entryItems.length ? (res.entryCost > 0 ? fmtC(res.entryCost) : 'no price') : 'free';
+      return `<span class="bc${isTop ? ' top' : ''}">${signed(res.netEv)}`
+        + `<span class="be">entry ${entry}</span></span>`;
+    }
+    function sortBtn(key, label, cls) {
+      const on = sort === key;
+      const arrow = on ? (dir < 0 ? ' \u25BE' : ' \u25B4') : '';
+      const how = key === 'name' ? 'by name' : `by ${label.toLowerCase()} profit`;
+      return `<button type="button" class="bsort${cls ? ' ' + cls : ''}${on ? ' on' : ''}" data-sort="${key}" aria-pressed="${on}" title="Sort ${how}">${label}${arrow}</button>`;
+    }
+
+    const rows = sorted.map(r => {
+      const { boss, normal, uber, i } = r;
+      const open = ui && ui.open === boss.id;
       const hasEntry = (normal && normal.entryItems.length) || (uber && uber.entryItems.length);
-      const verdict = [normal ? `Normal ${signed(normal.netEv)}` : '', uber ? `Uber ${signed(uber.netEv)}` : '']
-        .filter(Boolean).join(' \u00b7 ');
       const addDrops = (normal || uber)?.additionalDrops || [];
-      return '<div class="sec half">'
-        + '<button type="button" class="bhd" aria-expanded="true">'
-        + '<span class="chev" aria-hidden="true">\u25BE</span>'
+      const altDrops = normal && uber ? uber.additionalDrops || [] : [];
+      return `<div class="bitem${open ? ' open' : ''}">`
+        + `<button type="button" class="brow" data-boss="${escHtml(boss.id)}" aria-expanded="${open}" aria-controls="bd-${i}">`
+        + '<span class="chev" aria-hidden="true">\u25B8</span>'
         + `<span class="bname">${escHtml(boss.label)}</span>`
-        + `<span class="bverdict">${verdict} <span class="sep">per kill</span></span>`
+        + cell(r, 'normal') + cell(r, 'uber')
         + '</button>'
-        + '<div class="bbody">'
+        + `<div class="bbody" id="bd-${i}"${open ? '' : ' hidden'}>`
         + '<div class="bcols"><div class="bcol-title">Normal</div><div class="bcol-title">Uber</div></div>'
         + (hasEntry ? '<div class="blabel">Entry cost</div><div class="bcols">' + entryHtml(normal) + entryHtml(uber) + '</div>' : '')
         + '<div class="blabel">Unique drop \u00b7 one per kill</div>'
         + '<div class="bcols">' + dropsHtml(normal) + dropsHtml(uber) + '</div>'
         + (addDrops.length
           ? '<div class="blabel">Bonus drops <span class="sub">normal and uber</span></div>'
-            + addDrops.map(d => dropRow(d, 'Bonus drop \u2014 rolled separately from the unique.')).join('')
+            + addDrops.map((d, k) => dropRow(d, 'Bonus drop \u2014 rolled separately from the unique.', altDrops[k])).join('')
           : '')
+        + '<div class="note">Prices are for identified items; unidentified ones often sell for more.</div>'
         + '</div></div>';
     }).join('');
 
-    return '<div class="sec full"><div class="sub">What one kill pays on average, and what\u2019s left after the entry cost.</div></div>' + secs;
+    return '<div class="sec full"><div class="sub">Profit per kill, after the entry cost. Click a boss to see its drops.</div></div>'
+      + '<div class="sec full btbl">'
+      + '<div class="bhead">' + sortBtn('name', 'Boss', 'bh-name') + sortBtn('normal', 'Normal') + sortBtn('uber', 'Uber') + '</div>'
+      + rows
+      + '</div>';
   }
 
   // ─── Panel ────────────────────────────────────────────────────────────────
-  const TAB_ORDER = ['gems', 'catalysts', 'essences', 'delirium', 'astrolabes', 'fjewels', 'bosses'];
+  const TAB_ORDER = ['gems', 'catalysts', 'essences', 'delirium', 'fjewels', 'bosses'];
   const STATUS_TITLE = 'Live prices from poe.ninja. Kept for 10 minutes, or press Refresh for the latest.';
 
   function buildPanel(league) {
@@ -813,8 +881,7 @@
       +   '<button type="button" class="tab" role="tab" aria-selected="false" data-tab="catalysts" title="Harvest swap: worth it or not">Catalysts</button>'
       +   '<button type="button" class="tab" role="tab" aria-selected="false" data-tab="essences" title="Harvest swap: worth it or not">Essences</button>'
       +   '<button type="button" class="tab" role="tab" aria-selected="false" data-tab="delirium" title="Harvest swap: worth it or not">Deli Orbs</button>'
-      +   '<button type="button" class="tab" role="tab" aria-selected="false" data-tab="astrolabes" title="Harvest swap: worth it or not">Astrolabes</button>'
-      +   '<button type="button" class="tab" role="tab" aria-selected="false" data-tab="fjewels" title="Forbidden Flame / Flesh: average price">Forbidden</button>'
+      +   '<button type="button" class="tab" role="tab" aria-selected="false" data-tab="fjewels" title="Forbidden Flame / Flesh: what an unidentified one is worth">Forbidden</button>'
       +   '<button type="button" class="tab" role="tab" aria-selected="false" data-tab="bosses" title="Is the kill worth the entry cost?">Bosses</button>'
       + '</div>'
       + '<div id="ctrl">'
@@ -853,13 +920,6 @@
     const status = shadow.getElementById('status');
     if (!html) html = '<div class="empty">No prices for this league yet.</div>';
     setHTML(body, html);
-    body.querySelectorAll('.bhd').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const sec = btn.closest('.sec');
-        const collapsed = sec.classList.toggle('collapsed');
-        btn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
-      });
-    });
     status.className = '';
     status.textContent = statusText || '';
     status.title = STATUS_TITLE;
@@ -1019,6 +1079,8 @@
     let reqSeq = 0; // only the latest loadTab may render
     let gemView = null; // { results, gcp } of the last Gems render
     let selectedColour = null;
+    let bossView = null; // results of the last Bosses load
+    const bossUi = { sort: 'best', dir: -1, open: null };
 
     function updateLeagueBadge() {
       const badge = shadow.getElementById('league-badge');
@@ -1053,6 +1115,33 @@
       });
     }
 
+    function renderBosses(focusSel) {
+      renderIntoBody(shadow, renderBossesHtml(bossView, bossUi), 'Drop rates from poewiki \u00b7 live poe.ninja prices');
+      body.querySelectorAll('.bsort[data-sort]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const key = btn.dataset.sort;
+          if (bossUi.sort === key) bossUi.dir = -bossUi.dir;
+          else { bossUi.sort = key; bossUi.dir = key === 'name' ? 1 : -1; }
+          renderBosses(`.bsort[data-sort="${key}"]`);
+        });
+      });
+      // Accordion: one boss open at a time, toggled in place (no re-render).
+      body.querySelectorAll('.brow[data-boss]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const id = btn.dataset.boss;
+          bossUi.open = bossUi.open === id ? null : id;
+          body.querySelectorAll('.brow[data-boss]').forEach(b => {
+            const on = b.dataset.boss === bossUi.open;
+            b.setAttribute('aria-expanded', on ? 'true' : 'false');
+            b.closest('.bitem').classList.toggle('open', on);
+            const det = shadow.getElementById(b.getAttribute('aria-controls'));
+            if (det) det.hidden = !on;
+          });
+        });
+      });
+      if (focusSel) body.querySelector(focusSel)?.focus({ preventScroll: true });
+    }
+
     function setActiveTab(tab) {
       activeTab = tab;
       shadow.querySelectorAll('.tab').forEach(el => {
@@ -1069,6 +1158,7 @@
       if (tab === 'gems') bustCache(lg, 'SkillGem');
       else if (tab === 'fjewels') { bustCache(lg, 'stash-ForbiddenJewel'); bustCache(lg, 'UniqueJewel'); }
       else if (tab === 'bosses') {
+        bustCache(lg, 'stash-ForbiddenJewel');
         ['UniqueWeapon', 'UniqueArmour', 'UniqueJewel', 'UniqueAccessory', 'UniqueFlask', 'UniqueMap', 'Fragment']
           .forEach(t => bustCache(lg, t));
       }
@@ -1117,12 +1207,12 @@
         } else if (tab === 'bosses') {
           const priceData = await fetchBossPrices(lg);
           if (stale()) return;
-          const results = BOSS_DATA.map(boss => ({
+          bossView = BOSS_DATA.map(boss => ({
             boss,
             normal: processBoss(boss, 'normal', priceData),
             uber:   processBoss(boss, 'uber',   priceData),
           }));
-          renderIntoBody(shadow, renderBossesHtml(results), 'Drop rates from poewiki \u00b7 live poe.ninja prices');
+          renderBosses();
         } else if (tab === 'essences') {
           const cfg = HARVEST_TABS.essences;
           const [data, lfData, itemData] = await Promise.all([

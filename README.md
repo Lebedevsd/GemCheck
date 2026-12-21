@@ -6,8 +6,8 @@
 A browser extension for Path of Exile. GemCheck sits on top of [poe.ninja](https://poe.ninja) and tells you which gambles are worth taking right now:
 
 - **Divine Font** — which gem colour to roll and which gems to transfigure
-- **Harvest swaps** — swap or keep, for Catalysts, Essences, Delirium Orbs and Astrolabes
-- **Forbidden Jewels** — what a Flame or Flesh sells for on average
+- **Harvest swaps** — swap or keep, for Catalysts, Essences and Delirium Orbs
+- **Forbidden Jewels** — what an unidentified Flame or Flesh is worth, from a normal or an Uber boss
 - **Bosses** — whether a kill pays for its fragments
 
 ![GemCheck panel screenshot](assets/screenshot_store.png)
@@ -36,20 +36,23 @@ GemCheck works out the average value and your chances for both, from live poe.ni
 - **Show top** — how many gems to list (3 / 5 / 8).
 - **Level and quality** — Level 1 or 20, 0% or 20% quality, to match what you sell.
 
-### Harvest Swap (Currency / Essences / Delirium Orbs / Astrolabes pages)
+### Harvest Swap (Currency / Essences / Delirium Orbs pages)
 - **The answer first** — "Swap 5 of 10 — best: Abrasive Catalyst +1.2c", or "Not worth swapping anything right now".
 - **⇄ Swap / ✓ Keep on every item**, with the profit of each swap after lifeforce.
 - **Catalysts** and **Delirium Orbs** use real swap chances from ~2,000 recorded swaps; Dextral, Sinistral and Tainted Catalysts are left out.
 - **Essences** — Deafening Essence swaps.
-- **Astrolabes** — 400 Primal Lifeforce per swap.
+- **Astrolabes** are hidden for now: their swap chances aren't known yet.
 
 ### Forbidden Jewels (Forbidden Jewels page)
-- **Average price in divines** for Forbidden Flame and Forbidden Flesh across every passive.
-- **Two rows**: all passives, and obtainable only (leaves out 7 passives you can't get in game).
-- **Columns**: average, spread, cheapest, priciest.
+- **Estimated value of an unidentified jewel** in divines, for Forbidden Flame and Forbidden Flesh, assuming every passive is equally likely (the real odds aren't known).
+- **Two rows**: from a normal boss, and from an Uber boss. 7 passives (Nine Lives, Unleashed Potential and others) drop only from Uber Exarch (Flame) or Uber Eater (Flesh).
+- **Columns**: typical (median) first, then average, cheapest and priciest. A few very expensive passives pull the average up.
 
 ### Bosses (Fragments page)
-- **Profit per kill** for each pinnacle boss, normal and uber: the average value of the drops minus the entry cost, most profitable first.
+- **One table, one row per boss** — profit per kill for normal and uber (the average value of the drops minus the entry cost), most profitable first; click a column to sort.
+- **Click a boss** to open its drops: entry cost, each unique with its chance and price, and bonus drops.
+- Uniques are priced from their plain listing, not 5- or 6-link copies. poe.ninja only prices identified items; unidentified ones often sell for more.
+- Forbidden Flame and Flesh drops use the Forbidden tab's estimate (the average, higher for Uber kills), marked *est.*
 - Drops without a price or a known drop rate are dimmed and left out of the average, with the reason.
 
 ### General
@@ -98,13 +101,13 @@ The panel appears automatically on the relevant poe.ninja pages.
 1. Go to `poe.ninja › Economy › [your league] › Skill Gems`.
 2. The top line says which colour to roll. Click a colour to see its top prizes; use **Show top** to list more or fewer gems.
 
-**Harvest Swap (Catalysts / Essences / Deli Orbs / Astrolabes):**
-1. Go to `poe.ninja › Economy › [your league] › Currency` (Catalysts), `Essences`, `Delirium Orbs`, or `Astrolabes`.
+**Harvest Swap (Catalysts / Essences / Deli Orbs):**
+1. Go to `poe.ninja › Economy › [your league] › Currency` (Catalysts), `Essences` or `Delirium Orbs`.
 2. Items marked **⇄ Swap** come out ahead on average after the lifeforce cost; the profit column says by how much. Items marked **✓ Keep** are worth more as they are.
 
 **Forbidden Jewels:**
 1. Go to `poe.ninja › Economy › [your league] › Forbidden Jewels`.
-2. The panel shows the average, spread, cheapest and priciest passive in divines for Forbidden Flame and Forbidden Flesh — for all passives and for obtainable ones only.
+2. The panel shows what an unidentified Forbidden Flame or Flesh is worth in divines — from a normal boss and from an Uber boss.
 
 **General:**
 - Click **Refresh** to fetch the latest prices.
@@ -128,6 +131,8 @@ make check-gems # exit 1 if src/data.js is out of date with RePoE (no writes)
 make check-api  # hit every poe.ninja endpoint the extension uses
 make pack       # build gemcheck.zip ready for the Chrome Web Store
 make release    # update + pack in one shot (new league? run this)
+make unpacked   # copy the extension into .outputs/gemcheck for Load unpacked
+make store-shots # render 1280x800 store screenshots into assets/store/ (headless Chrome)
 make screenshot # generate assets/screenshot_store.png from newest PNG in root
 make version    # print current version
 make clean      # remove gemcheck.zip
@@ -168,7 +173,7 @@ RePoE mirrors the game files, so a few gems need manual curation: the `EXCLUDE` 
 
 - **Gem prices** — [poe.ninja](https://poe.ninja) stash API (`/poe1/api/economy/stash/current/item/overview?type=SkillGem`)
 - **Gem colours & transfigured gem pool** — [RePoE](https://repoe-fork.github.io/gems.json) game-data export, curated in `scripts/update_gems.py`
-- **Catalyst / Deli Orb / Astrolabe / Essence prices** — poe.ninja exchange API (`/poe1/api/economy/exchange/current/overview`)
+- **Catalyst / Deli Orb / Essence prices** — poe.ninja exchange API (`/poe1/api/economy/exchange/current/overview`)
 - **Forbidden Jewel prices** — poe.ninja stash API (`/poe1/api/economy/stash/current/item/overview?type=ForbiddenJewel`)
 - **Catalyst & Deli Orb drop weights** — ~2000 observed swaps by [lifewithoutpants_](https://www.youtube.com/@lifewithoutpants_) (YouTube)
 

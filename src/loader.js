@@ -235,25 +235,49 @@ async function fetchStash(league, type) {
   throw new Error(`No stash data for ${type} / ${league}`);
 }
 
+// poe.ninja lists one line per link count / variant of a unique (e.g.
+// Voidforge 6L, 5L and a plain line with links=null). A boss drops the plain
+// item, so price it from the plain line: no `links` and no `variant`. If
+// several plain lines remain, take the most listed; if none, the cheapest.
+function plainUniquePrices(lines) {
+  const byName = {};
+  for (const l of lines) {
+    const name = l && l.name;
+    if (!name) continue;
+    (byName[name] = byName[name] || []).push(l);
+  }
+  const out = {};
+  for (const name of Object.keys(byName)) {
+    const all = byName[name];
+    const plain = all.filter(l => l.links == null && !l.variant);
+    let pick;
+    if (plain.length) {
+      pick = plain.reduce((b, l) => ((l.listingCount || 0) > (b.listingCount || 0) ? l : b));
+    } else {
+      const priced = all.filter(l => (l.chaosValue || 0) > 0);
+      pick = (priced.length ? priced : all).reduce((b, l) => ((l.chaosValue || 0) < (b.chaosValue || 0) ? l : b));
+    }
+    out[name] = pick.chaosValue || 0;
+  }
+  return out;
+}
+
 async function fetchBossPrices(league) {
   const itemTypes = ['UniqueWeapon', 'UniqueArmour', 'UniqueJewel', 'UniqueAccessory',
                      'UniqueFlask', 'UniqueMap'];
-  const [itemResults, fragRaw, currRaw, invRaw] = await Promise.all([
+  const [itemResults, fragRaw, currRaw, invRaw, fjRaw] = await Promise.all([
     Promise.allSettled(itemTypes.map(t => fetchItems(league, t))),
     fetchExchange(league, 'Fragment').catch(() => ({ lines: [] })),
     fetchExchange(league, 'Currency').catch(() => ({ lines: [] })),
     fetchItems(league, 'Invitation').catch(() => ({ lines: [] })),
+    fetchStash(league, 'ForbiddenJewel').catch(() => null),
   ]);
   const prices = {};
-  const unidPrices = {}; // entries with no variant = unidentified on market
   for (const r of itemResults) {
     if (r.status !== 'fulfilled') continue;
-    for (const l of (r.value.lines || [])) {
-      const key = l.name || '';
-      if (!key) continue;
-      if (!l.variant && !(key in unidPrices))
-        unidPrices[key] = l.chaosValue || 0;
-      if (!(key in prices)) prices[key] = l.chaosValue || 0;
+    const picked = plainUniquePrices(r.value.lines || []);
+    for (const name of Object.keys(picked)) {
+      if (!(name in prices)) prices[name] = picked[name];
     }
   }
   // Fragment prices via exchange API
@@ -284,7 +308,24 @@ async function fetchBossPrices(league) {
   for (const name of allNames) {
     if (!(name in prices)) console.log('[GemCheck] Boss item not found on poe.ninja:', name);
   }
-  return { prices, unidPrices };
+  return { prices, forbidden: forbiddenEstimates(fjRaw) };
+}
+
+// Forbidden Flame/Flesh drop unidentified, and the UniqueJewel catch-all
+// line is a mixed floor price. Price them from the per-passive estimate
+// instead: the normal-pool mean for normal kills, the full-pool mean for
+// Uber kills. The mean (not the median) because EV is linear: the average
+// of a uniform pick is exactly the mean of the pool.
+function forbiddenEstimates(raw) {
+  if (!raw || !(raw.lines || []).length) return {};
+  const fj = processFJewels(raw);
+  const out = {};
+  for (const [name, s] of [['Forbidden Flame', fj.flame], ['Forbidden Flesh', fj.flesh]]) {
+    const normal = s.normal && s.normal.avgC > 0 ? s.normal.avgC : null;
+    const uber = s.uber && s.uber.avgC > 0 ? s.uber.avgC : null;
+    if (normal || uber) out[name] = { normal, uber };
+  }
+  return out;
 }
 
 function _dropKey(key) {
@@ -557,19 +598,23 @@ function processEssences(rawData, lfData) {
 }
 
 function processBoss(boss, version, priceData) {
-  const { prices, unidPrices } = priceData;
+  const { prices } = priceData;
+  const forbidden = priceData.forbidden || {};
   const cfg = boss[version];
   if (!cfg) return null;
-  // All boss unique drops are unidentified — use unid price, fall back to identified
+  // Uniques are priced from their plain line (see plainUniquePrices);
+  // Forbidden jewels from the per-passive estimate (see forbiddenEstimates).
   function itemPrice(d) {
-    return unidPrices[d.name] ?? prices[d.name] ?? 0;
+    const est = forbidden[d.name] && forbidden[d.name][version];
+    if (est > 0) return { price: est, est: true };
+    return { price: prices[d.name] ?? 0, est: false };
   }
   const uncounted = [];
   function mark(d) {
-    const price = itemPrice(d);
+    const { price, est } = itemPrice(d);
     const counted = d.rate != null && price > 0;
     if (!counted) uncounted.push({ name: d.name, reason: d.rate == null ? 'no-rate' : 'no-price' });
-    return { ...d, price, counted };
+    return est ? { ...d, price, counted, est } : { ...d, price, counted };
   }
   const ev = list => list.reduce((s, d) => s + (d.counted ? d.rate * d.price : 0), 0);
   const entryItems      = cfg.entry.map(e => {
@@ -599,30 +644,39 @@ function processFJewels(apiData) {
   const variantIsJewel = !nameIsJewel && raw.some(l => l.variant === 'Forbidden Flame' || l.variant === 'Forbidden Flesh');
   console.log('[GemCheck] nameIsJewel:', nameIsJewel, 'variantIsJewel:', variantIsJewel);
 
-  const lines = raw.filter(l => !l.corrupted);
+  // Reliquarian notables can't roll on Forbidden jewels (3.28).
+  const lines = raw.filter(l => !l.corrupted && !(l.metadata && l.metadata.ascendancy === 'Reliquarian'));
   function getJewel(l) { return nameIsJewel ? l.name : (variantIsJewel ? l.variant : l.name); }
   function getPassive(l) { return nameIsJewel ? l.variant : (variantIsJewel ? l.name : l.variant); }
 
-  // Average over priced variants only; `priced`/`total` let the UI say
-  // "avg of 34 priced / 40 variants".
+  // Estimated value of an unidentified jewel: every passive in the pool is
+  // assumed equally likely (no data on the real weights), so it is the plain
+  // mean over the priced passives. Median too, since a few huge passives pull
+  // the mean up. `priced`/`total` let the UI say "34 of 40 priced".
   function stats(items) {
     if (!items.length) return null;
-    const prices = items.map(l => l.divineValue || 0).filter(p => p > 0);
-    if (!prices.length) return null;
-    const avg = prices.reduce((s, p) => s + p, 0) / prices.length;
-    const sigma = Math.sqrt(prices.reduce((s, p) => s + (p - avg) ** 2, 0) / prices.length);
-    return { count: items.length, priced: prices.length, total: items.length,
-             avg, sigma, min: Math.min(...prices), max: Math.max(...prices) };
+    const priced = items.filter(l => (l.divineValue || 0) > 0);
+    if (!priced.length) return null;
+    const prices = priced.map(l => l.divineValue).sort((a, b) => a - b);
+    const n = prices.length;
+    const avg = prices.reduce((s, p) => s + p, 0) / n;
+    const median = n % 2 ? prices[(n - 1) / 2] : (prices[n / 2 - 1] + prices[n / 2]) / 2;
+    const sigma = Math.sqrt(prices.reduce((s, p) => s + (p - avg) ** 2, 0) / n);
+    const avgC = priced.reduce((s, l) => s + (l.chaosValue || 0), 0) / n;
+    return { count: items.length, priced: n, total: items.length,
+             avg, median, sigma, avgC, min: prices[0], max: prices[n - 1] };
   }
   function both(jewel) {
     const all = lines.filter(l => getJewel(l) === jewel);
-    const visible = all.filter(l => !HIDDEN_ASCENDANCIES.has(getPassive(l)));
+    // The 7 HIDDEN_ASCENDANCIES passives drop only from the Uber boss
+    // (Flame: Uber Searing Exarch, Flesh: Uber Eater of Worlds).
+    const normal = all.filter(l => !HIDDEN_ASCENDANCIES.has(getPassive(l)));
     const sorted = [...all].sort((a, b) => (b.divineValue || 0) - (a.divineValue || 0));
     if (sorted.length) {
       console.log(`[GemCheck] ${jewel} most expensive:`, getPassive(sorted[0]), sorted[0].divineValue + ' div');
       console.log(`[GemCheck] ${jewel} cheapest:`, getPassive(sorted[sorted.length - 1]), sorted[sorted.length - 1].divineValue + ' div');
     }
-    return { all: stats(all), visible: stats(visible) };
+    return { normal: stats(normal), uber: stats(all) };
   }
   return { flame: both('Forbidden Flame'), flesh: both('Forbidden Flesh') };
 }

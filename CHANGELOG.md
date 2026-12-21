@@ -1,5 +1,17 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+- **Bosses tab** — one compact table, one row per boss: profit per kill for normal and uber with the entry cost underneath, most profitable first, the best cell highlighted. Click a column header to sort; click a boss to open its drops (one at a time)
+- **Astrolabes tab hidden** — astrolabe swap chances are unknown (the maths used a uniform guess), so the tab is gone and the Astrolabes page shows no panel for now
+- **Forbidden tab** — now shows what an unidentified Flame or Flesh is worth, as two rows: "From a normal boss" and "From an Uber boss". The 7 passives once called "not obtainable" (Nine Lives, Unleashed Potential and others) do drop, but only from Uber Exarch (Flame) or Uber Eater (Flesh). The typical value (median) comes first, then the average, cheapest and priciest. Every passive is treated as equally likely, so these are estimates. Reliquarian passives are left out
+- **Bosses: Forbidden Flame/Flesh drops** are priced from that estimate: the normal-pool average for normal kills and the full-pool average for Uber kills, instead of poe.ninja's mixed catch-all line. They are marked "est."
+- **Bosses** — the drop details note that prices are for identified items; unidentified ones often sell for more
+
+### Fixed
+- **Boss drop prices** — uniques were priced from whichever poe.ninja line came first, which could be a 5- or 6-link copy (e.g. Voidforge 6L at 1388c instead of 1176c). Now the plain line is used (no links, no variant; the most listed one if there are several, else the cheapest). The old "unidentified price" guess, which wasn't one, is removed
+
 ## [1.3.0] – 2026-12-21
 
 ### Fixed
@@ -23,6 +35,7 @@
 - **Keyboard shortcuts** — ←/→ switch tabs, R refreshes, Esc minimises (when the panel has focus)
 - **Content scripts** now match all poe.ninja pages so in-site navigation works; the panel is still only shown on supported pages
 - **Tests** — `node --test` suite (`npm test`) and a local preview server (`scripts/preview_server.py`)
+- **Store screenshots and unpacked build** — `make store-shots` renders 1280×800 store images from the preview; `make unpacked` copies the extension into `.outputs/gemcheck` for Load unpacked
 
 ### Data
 - **Gem pool updated** — 202 transfigured gems (39 r / 75 g / 88 b, was 197). New: Divine Blast of Radiance, Holy Hammers of Spirals, Holy Sweep of Hammerfalls, Reap of Butchery, Fireball of Radiation. Base colour table: 286 gems (marks, Battlemage's/General's Cry, Arcane Link, Mana-Infused Staff added; Dark Pact → Dark Bargain)

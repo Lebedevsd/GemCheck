@@ -1,0 +1,12 @@
+{
+  "lines": [
+    { "name": "Voidforge", "links": 6, "chaosValue": 1388, "listingCount": 4 },
+    { "name": "Voidforge", "links": 5, "chaosValue": 1250, "listingCount": 9 },
+    { "name": "Voidforge", "links": null, "chaosValue": 1176, "listingCount": 41 },
+    { "name": "Voidforge", "links": null, "variant": "Relic", "chaosValue": 3000, "listingCount": 2 },
+    { "name": "Linked Only", "links": 6, "chaosValue": 500, "listingCount": 3 },
+    { "name": "Linked Only", "links": 5, "chaosValue": 200, "listingCount": 7 },
+    { "name": "Two Plain", "chaosValue": 80, "listingCount": 5 },
+    { "name": "Two Plain", "chaosValue": 60, "listingCount": 30 }
+  ]
+}
