@@ -36,7 +36,7 @@ GemCheck works out the average value and your chances for both, from live poe.ni
 - **Show top** — how many gems to list (3 / 5 / 8).
 - **Level and quality** — Level 1 or 20, 0% or 20% quality, to match what you sell.
 
-### Harvest Swap (Currency / Essences / Delirium Orbs pages)
+### Harvest Swap (Catalysts tab / Essences / Delirium Orbs pages)
 - **The answer first** — "Swap 5 of 10 — best: Abrasive Catalyst +1.2c", or "Not worth swapping anything right now".
 - **⇄ Swap / ✓ Keep on every item**, with the profit of each swap after lifeforce.
 - **Catalysts** and **Delirium Orbs** use real swap chances from ~2,000 recorded swaps; Dextral, Sinistral and Tainted Catalysts are left out.
@@ -102,7 +102,7 @@ The panel appears automatically on the relevant poe.ninja pages.
 2. The top line says which colour to roll. Click a colour to see its top prizes; use **Show top** to list more or fewer gems.
 
 **Harvest Swap (Catalysts / Essences / Deli Orbs):**
-1. Go to `poe.ninja › Economy › [your league] › Currency` (Catalysts), `Essences` or `Delirium Orbs`.
+1. Go to `poe.ninja › Economy › [your league] › Essences` or `Delirium Orbs`. For Catalysts, open the panel on any supported page (the Currency page opens on Gems) and pick the **Catalysts** tab.
 2. Items marked **⇄ Swap** come out ahead on average after the lifeforce cost; the profit column says by how much. Items marked **✓ Keep** are worth more as they are.
 
 **Forbidden Jewels:**

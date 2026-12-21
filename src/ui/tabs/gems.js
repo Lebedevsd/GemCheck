@@ -121,7 +121,7 @@
   }
 
   tabs.gems = {
-    id: 'gems', label: 'Gems', title: 'Divine Font: which gems to transfigure', paths: ['skill-gems'],
+    id: 'gems', label: 'Gems', title: 'Divine Font: which gems to transfigure', paths: ['skill-gems', 'currency'],
     controls: true,          // the Show top / level-quality bar
     usesLeagueName: true,    // trade links: re-render once the name resolves
     async load(lg, env) {

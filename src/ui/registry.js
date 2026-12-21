@@ -19,8 +19,9 @@
     throw new Error('[GemCheck] tab registry: GC.tabs does not match TAB_ORDER (manifest load order?)');
   }
   const TAB_BY_ID = Object.fromEntries(TABS.map(t => [t.id, t]));
-  // URL precedence (the historical if-chain): 'delirium-orbs' wins over 'currency' and 'essences'.
-  const URL_ORDER = ['gems', 'delirium', 'catalysts', 'essences', 'fjewels', 'bosses'];
+  // URL precedence: 'delirium-orbs' wins over 'currency' (Gems) and 'essences';
+  // 'skill-gems' wins over the rest.
+  const URL_ORDER = ['delirium', 'gems', 'catalysts', 'essences', 'fjewels', 'bosses'];
 
   // Tab button attributes, in markup order (buildPanel sets them on the DOM).
   function tabButtonAttrs(t) {

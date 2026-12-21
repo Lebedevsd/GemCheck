@@ -16,7 +16,7 @@ Reload the page after editing `src/` — nothing is cached.
 | Tab | URL |
 |---|---|
 | Gems (Divine Font) | http://127.0.0.1:8787/poe1/economy/covens/skill-gems |
-| Catalysts | http://127.0.0.1:8787/poe1/economy/covens/currency |
+| Gems (from the Currency page; Catalysts is a tab click away) | http://127.0.0.1:8787/poe1/economy/covens/currency |
 | Essences | http://127.0.0.1:8787/poe1/economy/covens/essences |
 | Delirium Orbs | http://127.0.0.1:8787/poe1/economy/covens/delirium-orbs |
 | Fossils | http://127.0.0.1:8787/poe1/economy/covens/fossils |
