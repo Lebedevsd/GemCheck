@@ -58,7 +58,7 @@ function load(opts = {}) {
   // content.js returns right after filling the hook, before any DOM access.
   if (opts.content) ctx.__GC_TEST__ = {};
   vm.createContext(ctx);
-  const files = ['src/data.js', 'src/loader.js'].concat(opts.content ? ['src/content.js'] : []);
+  const files = ['src/gen/gems.js', 'src/data.js', 'src/loader.js'].concat(opts.content ? ['src/content.js'] : []);
   for (const f of files) {
     vm.runInContext(fs.readFileSync(path.join(ROOT, f), 'utf8'), ctx, { filename: f });
   }
