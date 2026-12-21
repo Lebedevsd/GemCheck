@@ -20,11 +20,11 @@ pack-firefox:
 fetch:
 	python3 scripts/update_gems.py --dry-run --ninja
 
-# Download RePoE, rewrite data/gem_colors*.json and the gem tables in src/data.js
+# Download RePoE and regenerate src/gen/gems.js (GEM_COLORS, TRANSFIG_GEMS)
 update:
 	python3 scripts/update_gems.py --ninja
 
-# Exit non-zero if src/data.js is out of date with RePoE (used by CI)
+# Exit non-zero if src/gen/gems.js is out of date with RePoE (used by CI)
 check-gems:
 	python3 scripts/update_gems.py --check
 

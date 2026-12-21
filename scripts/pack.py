@@ -22,6 +22,7 @@ FILES = [
     'manifest.json',
     'src/background.js',
     'src/interceptor.js',
+    'src/gen/gems.js',
     'src/data.js',
     'src/loader.js',
     'src/content.js',

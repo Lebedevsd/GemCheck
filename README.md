@@ -126,8 +126,8 @@ The panel appears automatically on the relevant poe.ninja pages.
 
 ```bash
 make fetch      # dry run: download RePoE, print the gem-table diff, write nothing
-make update     # rewrite data/gem_colors*.json and the gem tables in src/data.js
-make check-gems # exit 1 if src/data.js is out of date with RePoE (no writes)
+make update     # regenerate src/gen/gems.js (gem colours + transfigured pool)
+make check-gems # exit 1 if src/gen/gems.js is out of date with RePoE (no writes)
 make check-api  # hit every poe.ninja endpoint the extension uses
 make pack       # build gemcheck.zip ready for the Chrome Web Store (scripts/pack.py)
 make pack-firefox # build gemcheck_firefox.zip (scripts/pack.py --firefox)
@@ -161,7 +161,7 @@ make screenshot SRC=path/to/file.png
 make release
 ```
 
-`scripts/update_gems.py` downloads the [RePoE](https://repoe-fork.github.io/) gem export (~40 MB; use `--repoe FILE` for a local copy), prints a diff against `src/data.js`, cross-checks the transfigured pool against poe.ninja (`--ninja`, warnings only), then rewrites `data/gem_colors.json`, `data/gem_colors_transfigured.json` and the `GEM_COLORS` / `TRANSFIG_GEMS` blocks in `src/data.js`. It refuses to write if any colour comes back with fewer than 20 gems.
+`scripts/update_gems.py` downloads the [RePoE](https://repoe-fork.github.io/) gem export (~40 MB; use `--repoe FILE` for a local copy), prints a diff against `src/gen/gems.js`, cross-checks the transfigured pool against poe.ninja (`--ninja`, warnings only), then rewrites `src/gen/gems.js` (`GEM_COLORS` / `TRANSFIG_GEMS`) as a whole. That file is fully generated — don't edit it by hand (`--check` fails if it differs from the generator output); hand-maintained tables live in `src/data.js`. It refuses to write if any colour comes back with fewer than 20 gems.
 
 RePoE mirrors the game files, so a few gems need manual curation: the `EXCLUDE` / `FORCE_INCLUDE` lists at the top of the script hold gems that are in the files but not in the game (and the other way round). Review them every league.
 
@@ -175,7 +175,7 @@ RePoE mirrors the game files, so a few gems need manual curation: the `EXCLUDE` 
 
 ### API health check
 
-`.github/workflows/api-health.yml` runs daily: `scripts/check_api.py` checks every poe.ninja endpoint for the current softcore challenge league (auto-detected from poe.ninja's `index-state`; set `LEAGUE` to override), then `update_gems.py --check` fails if the gem pool in RePoE no longer matches `src/data.js`. Failures are sent to Telegram.
+`.github/workflows/api-health.yml` runs daily: `scripts/check_api.py` checks every poe.ninja endpoint for the current softcore challenge league (auto-detected from poe.ninja's `index-state`; set `LEAGUE` to override), then `update_gems.py --check` fails if the gem pool in RePoE no longer matches `src/gen/gems.js`. Failures are sent to Telegram.
 
 > **Note:** GitHub disables scheduled workflows after 60 days without repository activity. After a quiet period, re-enable the workflow under **Actions → API Health Check** (or push a commit).
 

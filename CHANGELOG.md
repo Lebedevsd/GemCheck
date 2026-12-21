@@ -12,6 +12,9 @@
 ### Fixed
 - **Boss drop prices** — uniques were priced from whichever poe.ninja line came first, which could be a 5- or 6-link copy (e.g. Voidforge 6L at 1388c instead of 1176c). Now the plain line is used (no links, no variant; the most listed one if there are several, else the cheapest). The old "unidentified price" guess, which wasn't one, is removed
 
+### Internal
+- **Generated gem data in its own file** — `GEM_COLORS` and `TRANSFIG_GEMS` moved from `src/data.js` to the fully generated `src/gen/gems.js` (loaded first). `scripts/update_gems.py` rewrites that file whole instead of splicing blocks into `data.js`, and `--check` also fails on hand edits. The unused `data/gem_colors*.json` copies are gone
+
 ## [1.3.0] – 2026-12-21
 
 ### Fixed
