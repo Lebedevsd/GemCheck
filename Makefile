@@ -1,17 +1,20 @@
-.PHONY: unpacked store-shots pack pack-firefox deploy fetch update check-gems check-api release screenshot clean version
+.PHONY: unpacked store-shots pack pack-firefox deploy fetch update check-gems check-api release screenshot clean version test lint
+
+# Where `make deploy` copies the zip (override: make deploy DEPLOY_DIR=/some/dir)
+DEPLOY_DIR ?= $(HOME)/Downloads
 
 # Build distributable zip (Chrome)
 pack:
 	python3 scripts/pack.py
 
-# Pack and copy to Windows Downloads for quick local testing
+# Pack and copy to DEPLOY_DIR for quick local testing
 deploy: pack
-	cp gemcheck.zip /mnt/c/Users/lebed/Downloads/
-	@echo "Copied to Downloads"
+	cp gemcheck.zip "$(DEPLOY_DIR)/"
+	@echo "Copied to $(DEPLOY_DIR)"
 
 # Build distributable zip (Firefox)
 pack-firefox:
-	python3 scripts/pack_firefox.py
+	python3 scripts/pack.py --firefox
 
 # Show what would change in the gem tables (RePoE download + poe.ninja cross-check), write nothing
 fetch:
@@ -28,6 +31,13 @@ check-gems:
 # Hit every poe.ninja endpoint the extension uses (current league auto-detected)
 check-api:
 	python3 scripts/check_api.py
+
+# Unit tests and lint (needs `npm ci` once)
+test:
+	npm test
+
+lint:
+	npm run lint
 
 # Full release workflow: update gem data → pack
 release: update pack

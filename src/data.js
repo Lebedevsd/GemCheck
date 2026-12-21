@@ -166,7 +166,6 @@ var TRANSFIG_GEMS = {
 
 // ─── Harvest crafting config ──────────────────────────────────────────────
 var HARVEST_TABS = {
-  fossils:   { label: 'Fossils',   type: 'Fossil',      lifeforce: 'Wild Crystallised Lifeforce',   cost: 30, useExchange: true },
   // oils: hidden for now
   catalysts: { label: 'Catalysts', type: 'Currency',    lifeforce: 'Vivid Crystallised Lifeforce',  cost: 30, useExchange: true,
                nameFilter: n => n.includes('Catalyst'),
@@ -508,11 +507,12 @@ var HIDDEN_ASCENDANCIES = new Set([
 
 // Endpoint names per tab, for the console only (not shown in the UI).
 var TAB_API_HINT = {
-  gems:       'itemoverview/SkillGem \u00b7 currencyoverview',
-  catalysts:  'exchange/Currency \u00b7 currencyoverview',
-  essences:   'exchange/Essence \u00b7 currencyoverview',
-  delirium:   'exchange/DeliriumOrb \u00b7 currencyoverview',
+  // Lifeforce prices come from exchange/Currency; stash/<type> adds icons.
+  gems:       'stash/SkillGem \u00b7 exchange/Currency',
+  catalysts:  'exchange/Currency \u00b7 stash/Currency',
+  essences:   'exchange/Essence \u00b7 stash/Essence \u00b7 exchange/Currency',
+  delirium:   'exchange/DeliriumOrb \u00b7 stash/DeliriumOrb \u00b7 exchange/Currency',
   // astrolabes: hidden (see HARVEST_TABS)
-  fjewels:    'stash/ForbiddenJewel',
-  bosses:     'itemoverview/Unique\u00d76+Invitation \u00b7 exchange/Fragment \u00b7 currencyoverview/Currency',
+  fjewels:    'stash/ForbiddenJewel \u00b7 stash/UniqueJewel',
+  bosses:     'stash/Unique\u00d76+Invitation+ForbiddenJewel \u00b7 exchange/Fragment+Currency',
 };

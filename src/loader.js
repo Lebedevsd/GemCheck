@@ -15,8 +15,6 @@ function getColor(baseName) {
 var LOW_LISTING = 5;
 
 // ─── API ──────────────────────────────────────────────────────────────────
-var ITEM_API     = 'https://poe.ninja/api/data/itemoverview';
-var CURR_API     = 'https://poe.ninja/api/data/currencyoverview';
 var EXCHANGE_API = 'https://poe.ninja/poe1/api/economy/exchange/current/overview';
 var STASH_API    = 'https://poe.ninja/poe1/api/economy/stash/current/item/overview';
 var INDEX_STATE_API = 'https://poe.ninja/poe1/api/data/index-state';
@@ -34,7 +32,6 @@ function _setCache(key, data, league, now) {
 // fallback registers a fresh waiter, so a resolved intercept for one league
 // can never satisfy a later wait for another league.
 var _interceptWaiters = {}; // league → [resolve fn]
-var _exchangeResolvers = {}; // type → resolve fn
 
 window.addEventListener('message', function (e) {
   if (e.source !== window || e.origin !== location.origin) return;
@@ -52,7 +49,6 @@ window.addEventListener('message', function (e) {
   if (url.indexOf('exchange/current/overview') !== -1) {
     const t = m ? m[1] : 'unknown';
     _setCache('exchange-' + t + '-' + league, data, league, now);
-    if (_exchangeResolvers[t]) { _exchangeResolvers[t](data); delete _exchangeResolvers[t]; }
   } else {
     const t = m ? decodeURIComponent(m[1]) : 'SkillGem';
     _setCache(t + '-' + league, data, league, now);
@@ -562,9 +558,7 @@ function processHarvest(rawData, lfData, cfg) {
     .sort((a, b) => b.price - a.price);
 
   const { poolEv, netEv, anySwap } = _applySwap(items, craftCost);
-  const craftThresh = poolEv - craftCost; // deprecated: ignores that swap excludes the input
-
-  return { items, poolEv, craftCost, craftThresh, netEv, anySwap, lfPrice, lfName: cfg.lifeforce,
+  return { items, poolEv, craftCost, netEv, anySwap, lfPrice, lfName: cfg.lifeforce,
            poolSize: items.length, isExchange, showProb: !!cfg.showProb, lfCount: cfg.cost,
            unweighted, missingWeighted };
 }
@@ -592,8 +586,7 @@ function processEssences(rawData, lfData) {
     items.sort((a, b) => b.price - a.price);
     items.forEach(i => { i.prob = 1 / items.length; });
     const { poolEv, netEv, anySwap } = _applySwap(items, craftCost);
-    const craftThresh = poolEv - craftCost;
-    return { tier, items, poolEv, craftCost, craftThresh, netEv, anySwap, lfPrice, poolSize: items.length };
+    return { tier, items, poolEv, craftCost, netEv, anySwap, lfPrice, poolSize: items.length };
   }).sort((a, b) => b.poolEv - a.poolEv);
 }
 

@@ -26,10 +26,18 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
 
+      - uses: actions/setup-node@v4.4.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Test
+        run: npm ci && npm test
+
       - name: Build zips
         run: |
           python3 scripts/pack.py
-          python3 scripts/pack_firefox.py
+          python3 scripts/pack.py --firefox
 
       - name: Create GitHub release
         uses: softprops/action-gh-release@v2.3.2
