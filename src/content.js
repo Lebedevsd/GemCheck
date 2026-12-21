@@ -1,4 +1,3 @@
-/* global MutationObserver */
 (function () {
   'use strict';
 
@@ -537,12 +536,9 @@
     const rows = gemPicks.slice(0, ui.topN).map(entry => {
       const cm = COLOR_META[entry.color] || COLOR_META.u;
       // Since 3.28 you choose the version: highlight the best, dim the rest.
-      const hasBestFlag = entry.variants.some(v => typeof v.best === 'boolean');
-      const fallbackBest = entry.variants.reduce((b, v) => (!b || (v.sellPrice || 0) > (b.sellPrice || 0)) ? v : b, null);
-      const isBest = v => hasBestFlag ? v.best === true : v === fallbackBest;
-      const bestV = entry.variants.find(isBest) || null;
+      const bestV = entry.variants.find(v => v.best) || null;
       const versions = entry.variants.map(v => {
-        const b = isBest(v);
+        const b = v.best === true;
         const low = v.lowLiquidity === true;
         const parts = [v.name];
         if (v.sellPrice > 0) parts.push(low ? `${lowLabel(v)} \u2014 price may be off` : forSale(v));
@@ -583,14 +579,6 @@
     delirium:   { name: 'Delirium Orbs', noun: 'Delirium Orb' },
   };
 
-  // Uses the loader's per-item `swap` flag (a swap always returns a different
-  // type, so its value differs per item); falls back to the legacy
-  // single-threshold rule when the flag is absent.
-  function itemSwaps(item, craftThresh) {
-    if (typeof item.swap === 'boolean') return item.swap;
-    return craftThresh >= 0 && item.price <= craftThresh;
-  }
-
   function harvestLowLabel(item, isExchange) {
     if (isExchange === false) return lowLabel(item);
     return 'no recent trades';
@@ -599,8 +587,10 @@
   // One Harvest result (catalysts, one essence tier, …) → verdict + list.
   function harvestBlockHtml(res, opt) {
     const items = res.items || [];
-    const swaps = items.filter(i => itemSwaps(i, res.craftThresh));
-    const anySwap = (res.anySwap ?? swaps.length > 0) && swaps.length > 0;
+    // The loader's per-item `swap` flag (a swap always returns a different
+    // type, so its value differs per item).
+    const swaps = items.filter(i => i.swap);
+    const anySwap = swaps.length > 0;
     const lfName = shortLifeforce(res.lfName || 'Primal Crystallised Lifeforce');
     const lfCount = res.lfCount || 30;
 
@@ -634,7 +624,7 @@
 
     // Swaps first (best gain first), then keeps (priciest first).
     const order = [...items].sort((a, b) => {
-      const sa = itemSwaps(a, res.craftThresh), sb = itemSwaps(b, res.craftThresh);
+      const sa = !!a.swap, sb = !!b.swap;
       if (sa !== sb) return sa ? -1 : 1;
       if (sa) return (b.swapGain ?? 0) - (a.swapGain ?? 0);
       return b.price - a.price;
@@ -647,7 +637,7 @@
       + (showProb ? '<span class="ch">Chance</span>' : '')
       + '<span class="gain">Profit</span><span class="gp">Price</span></div>';
     for (const item of order) {
-      const swap = itemSwaps(item, res.craftThresh);
+      const swap = !!item.swap;
       const g = item.swapGain;
       let tip;
       if (swap) tip = typeof g === 'number' ? `Swap it: ${fmtSigned(g)} on average, after lifeforce.` : 'Swap it.';
@@ -1086,16 +1076,14 @@
       const badge = shadow.getElementById('league-badge');
       badge.textContent = league;
       leagueName = null;
-      if (typeof resolveLeagueName === 'function') {
-        const asked = league;
-        Promise.resolve(resolveLeagueName(asked)).then(name => {
-          if (name && asked === league) {
-            badge.textContent = name;
-            leagueName = name;
-            if (renderedTab === 'gems' && gemView) renderGems();
-          }
-        }).catch(() => {});
-      }
+      const asked = league;
+      resolveLeagueName(asked).then(name => {
+        if (name && asked === league) {
+          badge.textContent = name;
+          leagueName = name;
+          if (renderedTab === 'gems' && gemView) renderGems();
+        }
+      }).catch(() => {});
     }
     updateLeagueBadge();
 
@@ -1153,18 +1141,6 @@
       ctrl.style.display = tab === 'gems' && !isMinimised() ? '' : 'none';
     }
 
-    function bustTab(lg, tab) {
-      if (typeof bustLeague === 'function') { bustLeague(lg); return; }
-      if (tab === 'gems') bustCache(lg, 'SkillGem');
-      else if (tab === 'fjewels') { bustCache(lg, 'stash-ForbiddenJewel'); bustCache(lg, 'UniqueJewel'); }
-      else if (tab === 'bosses') {
-        bustCache(lg, 'stash-ForbiddenJewel');
-        ['UniqueWeapon', 'UniqueArmour', 'UniqueJewel', 'UniqueAccessory', 'UniqueFlask', 'UniqueMap', 'Fragment']
-          .forEach(t => bustCache(lg, t));
-      }
-      else bustCache(lg, HARVEST_TABS[tab]?.type || tab);
-    }
-
     function done(tab) { renderedTab = tab; }
 
     async function loadTab(tab, bust = false) {
@@ -1180,7 +1156,7 @@
       status.textContent = `Loading ${leagueName || lg} prices\u2026`;
       status.title = '';
       if (TAB_API_HINT[tab]) console.debug('[GemCheck] data:', TAB_API_HINT[tab]);
-      if (bust) bustTab(lg, tab);
+      if (bust) bustLeague(lg); // Refresh: drop every cached response for the league
 
       try {
         if (tab === 'gems') {

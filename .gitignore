@@ -1,2 +1,3 @@
 *.zip
 .outputs/
+node_modules/

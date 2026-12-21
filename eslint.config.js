@@ -1,0 +1,45 @@
+'use strict';
+const js = require('@eslint/js');
+const globals = require('globals');
+
+// src/ files are classic scripts sharing one global scope, loaded in the
+// order the manifest lists them: data.js → loader.js → content.js.
+// Each file sees the globals of the files before it, read-only.
+const ro = names => Object.fromEntries(names.map(n => [n, 'readonly']));
+
+const DATA_GLOBALS = [
+  'GEM_COLORS', 'TRANSFIG_GEMS', 'HARVEST_TABS', 'BOSS_DATA', 'HIGH_ESSENCE_TIERS',
+  'COLOR_META', 'HIDDEN_ASCENDANCIES', 'TAB_API_HINT',
+];
+const LOADER_GLOBALS = [
+  'leagueFromUrl', 'resolveLeagueName', 'bustLeague',
+  'fetchItems', 'fetchExchange', 'fetchStash', 'fetchLifeforce', 'fetchBossPrices',
+  'normalizeExchangeData', 'processGems', 'processHarvest', 'processEssences',
+  'processBoss', 'processFJewels',
+];
+// Defined only by tests/ui-helpers.test.js (content.js test hook).
+const TEST_HOOK = { __GC_TEST__: 'readonly' };
+
+const browser = { ...globals.browser, ...globals.webextensions };
+
+module.exports = [
+  { ignores: ['node_modules/', '.outputs/', 'preview/'] },
+  js.configs.recommended,
+  {
+    files: ['src/**/*.js'],
+    languageOptions: { ecmaVersion: 2022, sourceType: 'script', globals: browser },
+    // `catch (e) { /* ignore */ }` is the house style for best-effort calls.
+    rules: { 'no-unused-vars': ['error', { caughtErrors: 'none' }] },
+  },
+  {
+    // Top-level declarations here are the API of the file, used by later scripts.
+    files: ['src/data.js', 'src/loader.js'],
+    rules: { 'no-unused-vars': ['error', { vars: 'local', caughtErrors: 'none' }] },
+  },
+  { files: ['src/loader.js'], languageOptions: { globals: { ...browser, ...ro(DATA_GLOBALS) } } },
+  { files: ['src/content.js'], languageOptions: { globals: { ...browser, ...ro(DATA_GLOBALS), ...ro(LOADER_GLOBALS), ...TEST_HOOK } } },
+  {
+    files: ['tests/**/*.js', 'scripts/**/*.js', 'eslint.config.js'],
+    languageOptions: { ecmaVersion: 2022, sourceType: 'commonjs', globals: globals.node },
+  },
+];

@@ -129,13 +129,16 @@ make fetch      # dry run: download RePoE, print the gem-table diff, write nothi
 make update     # rewrite data/gem_colors*.json and the gem tables in src/data.js
 make check-gems # exit 1 if src/data.js is out of date with RePoE (no writes)
 make check-api  # hit every poe.ninja endpoint the extension uses
-make pack       # build gemcheck.zip ready for the Chrome Web Store
+make pack       # build gemcheck.zip ready for the Chrome Web Store (scripts/pack.py)
+make pack-firefox # build gemcheck_firefox.zip (scripts/pack.py --firefox)
+make test       # unit tests (run `npm ci` once first)
+make lint       # ESLint over src/ and tests/
 make release    # update + pack in one shot (new league? run this)
 make unpacked   # copy the extension into .outputs/gemcheck for Load unpacked
 make store-shots # render 1280x800 store screenshots into assets/store/ (headless Chrome)
 make screenshot # generate assets/screenshot_store.png from newest PNG in root
 make version    # print current version
-make clean      # remove gemcheck.zip
+make clean      # remove gemcheck.zip and gemcheck_firefox.zip
 ```
 
 `make screenshot` auto-detects the newest `brave_*.png` or `Screenshot*.png` in the project root. To use a specific file:
@@ -160,6 +163,10 @@ make release
 `scripts/update_gems.py` downloads the [RePoE](https://repoe-fork.github.io/) gem export (~40 MB; use `--repoe FILE` for a local copy), prints a diff against `src/data.js`, cross-checks the transfigured pool against poe.ninja (`--ninja`, warnings only), then rewrites `data/gem_colors.json`, `data/gem_colors_transfigured.json` and the `GEM_COLORS` / `TRANSFIG_GEMS` blocks in `src/data.js`. It refuses to write if any colour comes back with fewer than 20 gems.
 
 RePoE mirrors the game files, so a few gems need manual curation: the `EXCLUDE` / `FORCE_INCLUDE` lists at the top of the script hold gems that are in the files but not in the game (and the other way round). Review them every league.
+
+### CI
+
+`.github/workflows/ci.yml` runs on every pull request and push to `main`: `npm test` + `npm run lint`, `web-ext lint` on the Firefox package, and `update_gems.py --check`. The release workflow runs the tests before packing.
 
 ### API health check
 
