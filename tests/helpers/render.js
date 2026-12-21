@@ -4,7 +4,7 @@
 // render*Html, all in one vm context.
 //
 // loadTab() builds its render inputs inline (gcp lookup, lifeforce icon
-// enrichment, harvest copy, boss results), so those steps are replicated
+// enrichment, essence lifeforce, boss results), so those steps are replicated
 // here line for line. PR4 (tab registry) should move them into reusable
 // per-tab builders so this file can call them instead of copying them.
 const { load } = require('./load');
@@ -12,14 +12,6 @@ const { load } = require('./load');
 const LEAGUE = 'covens';
 // Fixed league context: no index-state lookup, no dependence on fetch order.
 const CTX = { leagueName: 'Covens', slug: LEAGUE };
-
-// Copy of content.js HARVEST_COPY (a const after the test hook's early
-// return, so the hook cannot export it).
-const HARVEST_COPY = {
-  catalysts:  { name: 'Catalysts',     noun: 'catalyst' },
-  essences:   { name: 'Essences',      noun: 'essence of the same tier' },
-  delirium:   { name: 'Delirium Orbs', noun: 'Delirium Orb' },
-};
 
 function lifeforceWithIcons(lfData, itemData) {
   const itemIcons = {};
@@ -33,8 +25,9 @@ function setup() {
   return { c: env.ctx, ui: env.ui, lg: LEAGUE };
 }
 
-// opts: { topN, lq, selected, ctx } — the renderGems() ui object.
-async function gemsHtml(opts = {}) {
+// opts: { topN, lq, selected, ctx }. Returns the processGems() results and
+// the renderGems() ui object, so tests can also render altered copies.
+async function gemsInput(opts = {}) {
   const { c, ui, lg } = setup();
   const topN = opts.topN ?? 8;
   const gemLQ = opts.lq || { level: 1, quality: 0 };
@@ -46,10 +39,16 @@ async function gemsHtml(opts = {}) {
   const gcpLine   = currLines.find(l => l.name === "Gemcutter's Prism");
   const gcp = { price: gcpLine ? (gcpLine.primaryValue || 0) : 0, icon: gcpLine ? (gcpLine.icon || '') : '' };
   const results = c.processGems(data, topN, gemLQ);
-  return ui.renderGemsHtml(results, {
+  const gemUi = {
     topN, lq: gemLQ, gcp, selected: opts.selected ?? null,
     ctx: 'ctx' in opts ? opts.ctx : CTX,
-  });
+  };
+  return { ui, results, gemUi };
+}
+
+async function gemsHtml(opts = {}) {
+  const { ui, results, gemUi } = await gemsInput(opts);
+  return ui.renderGemsHtml(results, gemUi);
 }
 
 async function fjewelsHtml() {
@@ -84,18 +83,23 @@ async function essencesHtml() {
     c.fetchLifeforce(lg),
     cfg.useExchange ? c.fetchItems(lg, cfg.type).catch(() => ({ lines: [] })) : Promise.resolve({ lines: [] }),
   ]);
-  const tiers = c.processEssences(data, lifeforceWithIcons(lfData, itemData));
+  return essencesTabHtml(ui, c.processEssences(data, lifeforceWithIcons(lfData, itemData)));
+}
+
+// loadTab's essences render: one block per tier, or the empty state.
+function essencesTabHtml(ui, tiers) {
   return tiers && tiers.length
     ? tiers.map(res => ui.harvestBlockHtml({ ...res, lfName: 'Primal Crystallised Lifeforce', lfCount: 30 },
-        { title: `${res.tier} Essences`, noun: HARVEST_COPY.essences.noun })).join('')
+        { title: `${res.tier} Essences`, noun: ui.HARVEST_COPY.essences.noun })).join('')
     : '<div class="empty">No Essences prices for this league yet.</div>';
 }
 
-// catalysts / delirium (the generic Harvest branch of loadTab).
-async function harvestHtml(tab) {
+// catalysts / delirium (the generic Harvest branch of loadTab). Returns the
+// processHarvest() result (null when unavailable) and the render options.
+async function harvestInput(tab) {
   const { c, ui, lg } = setup();
   const cfg = c.HARVEST_TABS[tab];
-  const copy = HARVEST_COPY[tab] || { name: cfg.label, noun: 'item' };
+  const copy = ui.HARVEST_COPY[tab] || { name: cfg.label, noun: 'item' };
   const [dataResult, lfData, itemData] = await Promise.all([
     (cfg.useExchange ? c.fetchExchange(lg, cfg.type) : c.fetchItems(lg, cfg.type))
       .catch(() => ({ lines: [], _unavailable: true })),
@@ -103,8 +107,19 @@ async function harvestHtml(tab) {
     cfg.useExchange ? c.fetchItems(lg, cfg.type).catch(() => ({ lines: [] })) : Promise.resolve({ lines: [] }),
   ]);
   const res = dataResult._unavailable ? null : c.processHarvest(dataResult, lifeforceWithIcons(lfData, itemData), cfg);
-  const empty = `<div class="empty">No ${ui.escHtml(copy.name)} prices for this league yet.</div>`;
-  return res ? ui.harvestBlockHtml(res, { noun: copy.noun, showProb: res.showProb, weightsNote: cfg.weightsNote }) : empty;
+  const opt = res ? { noun: copy.noun, showProb: res.showProb, weightsNote: cfg.weightsNote } : null;
+  return { ui, res, opt, copy };
 }
 
-module.exports = { gemsHtml, fjewelsHtml, bossesHtml, essencesHtml, harvestHtml, HARVEST_COPY, CTX };
+// loadTab's choice between the block and the empty state.
+function harvestTabHtml(ui, res, opt, copy) {
+  const empty = `<div class="empty">No ${ui.escHtml(copy.name)} prices for this league yet.</div>`;
+  return res ? ui.harvestBlockHtml(res, opt) : empty;
+}
+
+async function harvestHtml(tab) {
+  const { ui, res, opt, copy } = await harvestInput(tab);
+  return harvestTabHtml(ui, res, opt, copy);
+}
+
+module.exports = { gemsInput, gemsHtml, fjewelsHtml, bossesHtml, essencesHtml, essencesTabHtml, harvestInput, harvestTabHtml, harvestHtml, setup, CTX };
