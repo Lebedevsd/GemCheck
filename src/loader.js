@@ -1,48 +1,88 @@
 /* GemCheck – API fetch layer and data processing. */
 
 function leagueFromUrl() {
+  // PoE2 pages share the /economy/<league>/ shape but are not supported.
+  if (location.pathname.startsWith('/poe2')) return 'Standard';
   const m = location.pathname.match(/\/economy\/([^/]+)\//);
-  return m ? decodeURIComponent(m[1]) : 'Settlers';
+  return m ? decodeURIComponent(m[1]) : 'Standard';
 }
 
 function getColor(baseName) {
   return GEM_COLORS[baseName] || 'u';
 }
 
+// Listings below this count are flagged as low-liquidity (price is unreliable).
+var LOW_LISTING = 5;
+
 // ─── API ──────────────────────────────────────────────────────────────────
 var ITEM_API     = 'https://poe.ninja/api/data/itemoverview';
 var CURR_API     = 'https://poe.ninja/api/data/currencyoverview';
 var EXCHANGE_API = 'https://poe.ninja/poe1/api/economy/exchange/current/overview';
 var STASH_API    = 'https://poe.ninja/poe1/api/economy/stash/current/item/overview';
+var INDEX_STATE_API = 'https://poe.ninja/poe1/api/data/index-state';
 var _caches = {}, _cacheTimes = {}, _cacheLeagues = {};
 var CACHE_TTL = 10 * 60 * 1000;
+var INTERCEPT_TIMEOUT = 8000;
+
+function _setCache(key, data, league, now) {
+  _caches[key] = data; _cacheTimes[key] = now; _cacheLeagues[key] = league;
+}
 
 // Relay messages from src/interceptor.js (MAIN world) into the cache.
 // interceptor.js hooks window.fetch and posts matching responses here.
-let _interceptResolve = null;
-var _interceptPromise = new Promise(res => { _interceptResolve = res; });
+// Waiters for the SkillGem intercept fallback, keyed by league slug. Each
+// fallback registers a fresh waiter, so a resolved intercept for one league
+// can never satisfy a later wait for another league.
+var _interceptWaiters = {}; // league → [resolve fn]
 var _exchangeResolvers = {}; // type → resolve fn
 
 window.addEventListener('message', function (e) {
+  if (e.source !== window || e.origin !== location.origin) return;
   if (!e.data || !e.data.__gc) return;
   const data = e.data.data;
   const url  = e.data.url || '';
+  // Only PoE1 responses (current /poe1/ paths or legacy /api/data/), never PoE2.
+  if (url.indexOf('/poe2/') !== -1) return;
+  if (url.indexOf('/poe1/') === -1 && url.indexOf('/api/') === -1) return;
   console.log('[GemCheck] intercepted:', url, '→ lines:', data && data.lines ? data.lines.length : 'no lines');
   if (!data || !data.lines || !data.lines.length) return;
   const league = leagueFromUrl();
   const now    = Date.now();
+  const m = url.match(/[?&]type=([^&]+)/);
   if (url.indexOf('exchange/current/overview') !== -1) {
-    const m = url.match(/[?&]type=([^&]+)/);
     const t = m ? m[1] : 'unknown';
-    const key = 'exchange-' + t + '-' + league;
-    _caches[key] = data; _cacheTimes[key] = now; _cacheLeagues[key] = league;
+    _setCache('exchange-' + t + '-' + league, data, league, now);
     if (_exchangeResolvers[t]) { _exchangeResolvers[t](data); delete _exchangeResolvers[t]; }
   } else {
-    const key = 'SkillGem-' + league;
-    _caches[key] = data; _cacheTimes[key] = now; _cacheLeagues[key] = league;
-    if (_interceptResolve) { _interceptResolve(data); _interceptResolve = null; }
+    const t = m ? decodeURIComponent(m[1]) : 'SkillGem';
+    _setCache(t + '-' + league, data, league, now);
+    if (t !== 'SkillGem') return;
+    const waiters = _interceptWaiters[league];
+    if (waiters) { delete _interceptWaiters[league]; waiters.forEach(res => res(data)); }
   }
 });
+
+function _waitForIntercept(league) {
+  const key = 'SkillGem-' + league;
+  if (_caches[key] && _cacheLeagues[key] === league) return Promise.resolve(_caches[key]);
+  let resolveFn, timer;
+  const p = new Promise(res => { resolveFn = res; });
+  (_interceptWaiters[league] = _interceptWaiters[league] || []).push(resolveFn);
+  return Promise.race([
+    p,
+    new Promise((_, rej) => { timer = setTimeout(() => rej(new Error(
+      'No data from stash API. Make sure you are logged in to poe.ninja.'
+    )), INTERCEPT_TIMEOUT); }),
+  ]).finally(() => {
+    clearTimeout(timer);
+    const list = _interceptWaiters[league];
+    if (list) {
+      const i = list.indexOf(resolveFn);
+      if (i !== -1) list.splice(i, 1);
+      if (!list.length) delete _interceptWaiters[league];
+    }
+  });
+}
 
 function cap(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
 
@@ -61,18 +101,51 @@ function normalizeLeague(slug) {
   return prefix + cap(name);
 }
 
+// Authoritative slug → API league name mapping from poe.ninja's index-state.
+// Fetched once per page load; failures fall back to normalizeLeague().
+var _leagueNamesPromise = null;
+function _loadLeagueNames() {
+  if (!_leagueNamesPromise) {
+    _leagueNamesPromise = (async () => {
+      const map = {};
+      try {
+        const r = await fetch(INDEX_STATE_API, { credentials: 'include' });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        const data = await r.json();
+        for (const l of [...(data.oldEconomyLeagues || []), ...(data.economyLeagues || [])]) {
+          if (l && l.url && l.name) map[String(l.url).toLowerCase()] = l.name;
+        }
+      } catch (err) {
+        console.warn('[GemCheck] index-state unavailable:', err.message);
+        _leagueNamesPromise = null; // allow a retry later
+      }
+      return map;
+    })();
+  }
+  return _leagueNamesPromise;
+}
+
+async function resolveLeagueName(slug) {
+  const map = await _loadLeagueNames();
+  return map[String(slug).toLowerCase()] || normalizeLeague(slug);
+}
+
+async function _leagueVariants(league) {
+  const resolved = await resolveLeagueName(league);
+  return [...new Set([resolved, normalizeLeague(league), cap(league)])];
+}
+
+function _fresh(key, league, now) {
+  return _caches[key] && _cacheLeagues[key] === league && now - (_cacheTimes[key] || 0) < CACHE_TTL;
+}
+
 async function fetchItems(league, type) {
   const key = `${type}-${league}`;
   const now = Date.now();
-  if (_caches[key] && _cacheLeagues[key] === league && now - (_cacheTimes[key] || 0) < CACHE_TTL) {
-    return _caches[key];
-  }
+  if (_fresh(key, league, now)) return _caches[key];
 
-  const normalized = normalizeLeague(league);
-  const variants = [...new Set([
-    `${STASH_API}?league=${encodeURIComponent(normalized)}&type=${type}`,
-    `${STASH_API}?league=${encodeURIComponent(cap(league))}&type=${type}`,
-  ])];
+  const variants = (await _leagueVariants(league))
+    .map(name => `${STASH_API}?league=${encodeURIComponent(name)}&type=${type}`);
 
   for (const url of variants) {
     console.log('[GemCheck] trying:', url);
@@ -83,7 +156,7 @@ async function fetchItems(league, type) {
       const lines = data.lines || [];
       console.log('[GemCheck]', url, '→ lines:', lines.length);
       if (lines.length > 0) {
-        _caches[key] = data; _cacheTimes[key] = now; _cacheLeagues[key] = league;
+        _setCache(key, data, league, now);
         return data;
       }
     } catch (err) {
@@ -91,17 +164,12 @@ async function fetchItems(league, type) {
     }
   }
 
-  // For SkillGem: last resort — wait for page intercept
+  // For SkillGem: last resort — wait for page intercept (for this league only)
   if (type === 'SkillGem') {
     console.log('[GemCheck] all direct attempts empty – waiting for page intercept…');
-    const raceResult = await Promise.race([
-      _interceptPromise,
-      new Promise((_, rej) => setTimeout(() => rej(new Error(
-        'No data from stash API. Make sure you are logged in to poe.ninja.'
-      )), 8000)),
-    ]);
-    _caches[key] = raceResult; _cacheLeagues[key] = league;
-    return raceResult;
+    const data = await _waitForIntercept(league);
+    _setCache(key, data, league, Date.now());
+    return data;
   }
 
   throw new Error(`No data returned for ${type} / ${league}`);
@@ -123,14 +191,9 @@ async function fetchLifeforce(league) {
 async function fetchExchange(league, type) {
   const key = `exchange-${type}-${league}`;
   const now = Date.now();
-  if (_caches[key] && _cacheLeagues[key] === league && now - (_cacheTimes[key] || 0) < CACHE_TTL) {
-    return _caches[key];
-  }
-  const normalized = normalizeLeague(league);
-  const urls = [...new Set([
-    `${EXCHANGE_API}?league=${encodeURIComponent(normalized)}&type=${type}`,
-    `${EXCHANGE_API}?league=${encodeURIComponent(cap(league))}&type=${type}`,
-  ])];
+  if (_fresh(key, league, now)) return _caches[key];
+  const urls = (await _leagueVariants(league))
+    .map(name => `${EXCHANGE_API}?league=${encodeURIComponent(name)}&type=${type}`);
   for (const url of urls) {
     console.log('[GemCheck] exchange trying:', url);
     try {
@@ -138,7 +201,7 @@ async function fetchExchange(league, type) {
       if (!r.ok) { console.warn('[GemCheck] exchange', url, '→ HTTP', r.status); continue; }
       const data = await r.json();
       if ((data.lines || []).length > 0) {
-        _caches[key] = data; _cacheTimes[key] = now; _cacheLeagues[key] = league;
+        _setCache(key, data, league, now);
         return data;
       }
     } catch (err) { console.warn('[GemCheck] exchange fetch error:', err.message); }
@@ -152,14 +215,9 @@ async function fetchExchange(league, type) {
 async function fetchStash(league, type) {
   const key = `stash-${type}-${league}`;
   const now = Date.now();
-  if (_caches[key] && _cacheLeagues[key] === league && now - (_cacheTimes[key] || 0) < CACHE_TTL) {
-    return _caches[key];
-  }
-  const normalized = normalizeLeague(league);
-  const urls = [...new Set([
-    `${STASH_API}?league=${encodeURIComponent(normalized)}&type=${type}`,
-    `${STASH_API}?league=${encodeURIComponent(cap(league))}&type=${type}`,
-  ])];
+  if (_fresh(key, league, now)) return _caches[key];
+  const urls = (await _leagueVariants(league))
+    .map(name => `${STASH_API}?league=${encodeURIComponent(name)}&type=${type}`);
   for (const url of urls) {
     console.log('[GemCheck] stash trying:', url);
     try {
@@ -169,7 +227,7 @@ async function fetchStash(league, type) {
       const data = await r.json();
       console.log('[GemCheck] stash lines:', (data.lines || []).length);
       if ((data.lines || []).length > 0) {
-        _caches[key] = data; _cacheTimes[key] = now; _cacheLeagues[key] = league;
+        _setCache(key, data, league, now);
         return data;
       }
     } catch (err) { console.warn('[GemCheck] stash fetch error:', err.message); }
@@ -229,12 +287,49 @@ async function fetchBossPrices(league) {
   return { prices, unidPrices };
 }
 
-function bustCache(league, type) {
-  const key = `${type}-${league}`;
+function _dropKey(key) {
   delete _caches[key]; delete _cacheTimes[key]; delete _cacheLeagues[key];
 }
 
+// Clears every cache style for one type: fetchItems (`<type>-<league>`),
+// fetchExchange (`exchange-<type>-<league>`), fetchStash (`stash-<type>-<league>`).
+// Callers passing an already-prefixed type ('stash-ForbiddenJewel') still work.
+function bustCache(league, type) {
+  _dropKey(`${type}-${league}`);
+  _dropKey(`exchange-${type}-${league}`);
+  _dropKey(`stash-${type}-${league}`);
+}
+
+// Clears every cached response for a league (used by Refresh).
+function bustLeague(league) {
+  for (const key of Object.keys(_caches)) {
+    if (_cacheLeagues[key] === league) _dropKey(key);
+  }
+}
+
 // ─── Data Processing ──────────────────────────────────────────────────────
+
+// Binomial coefficient C(n, k) as a float (exact for the small pools here).
+function _choose(n, k) {
+  if (k < 0 || k > n) return 0;
+  let r = 1;
+  for (let i = 0; i < k; i++) r = r * (n - i) / (i + 1);
+  return r;
+}
+
+// Market metadata shared by every gem/variant object.
+function _gemMarket(line) {
+  const listingCount = line ? (line.listingCount ?? line.count ?? 0) : 0;
+  return {
+    listingCount,
+    lowLiquidity: !!line && listingCount < LOW_LISTING,
+    trend:       line && line.sparkLine && line.sparkLine.totalChange != null ? line.sparkLine.totalChange : null,
+    divine:      line && line.divineValue != null ? line.divineValue : null,
+    tradeFilter: (line && line.tradeFilter) || null,
+    detailsId:   (line && line.detailsId) || null,
+  };
+}
+
 function processGems(apiData, topN = 5, gemLQ = { level: 1, quality: 0 }) {
   const allLines = (apiData.lines || []).filter(g => !g.corrupted);
   const lines = allLines.filter(g => g.gemLevel === gemLQ.level && (g.gemQuality ?? 0) === gemLQ.quality);
@@ -247,10 +342,22 @@ function processGems(apiData, topN = 5, gemLQ = { level: 1, quality: 0 }) {
         sellPrice: gem.chaosValue,
         count: gem.count || 0,
         icon: gem.icon || '',
+        line: gem,
       };
     }
   });
   console.log('[GemCheck] API lines:', lines.length, '| priceMap entries:', Object.keys(priceMap).length);
+
+  function gemObj(name) {
+    const p = priceMap[name];
+    return {
+      name,
+      sellPrice: p ? p.sellPrice : 0,
+      count:     p ? p.count : 0,
+      icon:      p ? p.icon : '',
+      ..._gemMarket(p && p.line),
+    };
+  }
 
   // ── Build per-base-gem entries from the authoritative static list ──────
   // Pool sizes and variant counts come from TRANSFIG_GEMS, not the API.
@@ -264,65 +371,45 @@ function processGems(apiData, topN = 5, gemLQ = { level: 1, quality: 0 }) {
       const i = name.lastIndexOf(' of ');
       const baseName = name.slice(0, i);
       if (!byBase[baseName]) byBase[baseName] = [];
-      const p = priceMap[name];
-      byBase[baseName].push({
-        name,
-        baseName,
-        sellPrice: p ? p.sellPrice : 0,
-        count: p ? p.count : 0,
-        icon: p ? p.icon : '',
-        listed: !!p,
-      });
+      byBase[baseName].push({ ...gemObj(name), baseName, listed: !!priceMap[name] });
     });
 
     for (const [baseName, variants] of Object.entries(byBase)) {
       const n = variants.length;
       const ev = Math.max(...variants.map(v => v.sellPrice));
-      gemEntries.push({
-        baseName,
-        color: c,
-        variants: variants.map(v => ({ ...v, prob: 1 / n }))
-                          .sort((a, b) => b.sellPrice - a.sellPrice),
-        ev,
-        variantCount: n,
-      });
+      const sorted = variants.map(v => ({ ...v, prob: 1 / n }))
+                             .sort((a, b) => b.sellPrice - a.sellPrice);
+      sorted.forEach((v, i) => { v.best = i === 0 && v.sellPrice > 0; });
+      gemEntries.push({ baseName, color: c, variants: sorted, ev, variantCount: n });
     }
   }
 
-  // Divine Font shows 3 random gems from the color pool — you pick the best.
-  // Pool size = full static count (including unlisted gems).
-  // P(seeing a specific gem in 3 draws) = 1 - ((n-1)/n)^3
-  // EV of best-of-3 = order-statistic expected value across all pool gems.
+  // Divine Font: insert a normal gem, get offered FONT_DRAWS *distinct*
+  // transfigured gems of that colour (uniform, without replacement), pick the best.
+  // Pool size = full static count (unlisted gems occupy slots at price 0).
+  // For the pool sorted descending (i=0 most expensive):
+  //   P(gem i is the best of k) = C(n-1-i, k-1) / C(n, k),  P(gem offered) = k/n.
   const FONT_DRAWS = 3;
   const colorStats = {};
 
   for (const c of ['r', 'g', 'b']) {
-    const poolGems = TRANSFIG_GEMS[c].filter(name => !name.endsWith('of Trarthus')).map(name => ({
-      name,
-      sellPrice: priceMap[name]?.sellPrice || 0,
-      count:     priceMap[name]?.count     || 0,
-      icon:      priceMap[name]?.icon      || '',
-    }));
+    const poolGems = (TRANSFIG_GEMS[c] || []).filter(name => !name.endsWith('of Trarthus')).map(gemObj);
     const n = poolGems.length;
+    const k = Math.min(FONT_DRAWS, n);
     const sorted = [...poolGems].sort((a, b) => b.sellPrice - a.sellPrice);
+    const total = _choose(n, k);
+    const hitProb = n > 0 ? k / n : 0;
 
-    // sorted is descending (i=0 = most expensive = rank n).
-    // P(gem at index i is the max of FONT_DRAWS draws) = ((n-i)/n)^k - ((n-i-1)/n)^k
     let poolEv = 0;
-    sorted.forEach((g, i) => {
-      const pBest = Math.pow((n - i) / n, FONT_DRAWS) - Math.pow((n - i - 1) / n, FONT_DRAWS);
-      poolEv += g.sellPrice * pBest;
-    });
+    if (total > 0) sorted.forEach((g, i) => { poolEv += g.sellPrice * _choose(n - 1 - i, k - 1) / total; });
 
     colorStats[c] = {
       color: c,
       poolSize: n,
       poolEv,
+      hitProb,
       // Only show bingo gems that have a price listing
-      bingo: sorted.filter(g => g.sellPrice > 0).slice(0, topN).map(g => ({
-        ...g,
-        prob: 1 - Math.pow((n - 1) / n, FONT_DRAWS),
-      })),
+      bingo: sorted.filter(g => g.sellPrice > 0).slice(0, topN).map(g => ({ ...g, prob: hitProb })),
     };
   }
 
@@ -361,15 +448,44 @@ function normalizeExchangeData(data) {
       icon:         mkIcon(m),
       primaryValue: line.primaryValue,
       volume:       line.volumePrimaryValue || 0,
+      volumePrimaryValue: line.volumePrimaryValue,
+      detailsId:    m.detailsId || null,
     };
   }).filter(l => l.name);
   return { lines };
 }
 
+// Liquidity for an exchange/stash line: stash lines carry listingCount;
+// exchange lines only carry volume, flagged low only when known and 0.
+function _harvestMarket(l) {
+  if (l.listingCount != null) return { listingCount: l.listingCount, lowLiquidity: l.listingCount < LOW_LISTING };
+  const vol = l.volumePrimaryValue;
+  if (vol != null) return { listingCount: vol, lowLiquidity: vol === 0 };
+  return { listingCount: null, lowLiquidity: false };
+}
+
+// Harvest swap turns an item into a DIFFERENT item of the same group.
+// For item i: swapEv_i = Σ_{j≠i} p_j/(1−p_i) · price_j,
+//             swapGain_i = swapEv_i − craftCost − price_i.
+// Mutates items (adds swapEv/swapGain/swap); returns summary fields.
+function _applySwap(items, craftCost) {
+  const total = items.reduce((s, i) => s + i.prob * i.price, 0);
+  let netEv = -Infinity;
+  for (const it of items) {
+    const rest = 1 - it.prob;
+    it.swapEv   = rest > 1e-12 ? (total - it.prob * it.price) / rest : 0;
+    it.swapGain = it.swapEv - craftCost - it.price;
+    it.swap     = rest > 1e-12 && it.swapGain > 0;
+    if (rest > 1e-12 && it.swapGain > netEv) netEv = it.swapGain;
+  }
+  if (netEv === -Infinity) netEv = items.length ? -craftCost : 0;
+  return { poolEv: total, netEv, anySwap: items.some(i => i.swap) };
+}
+
 function processHarvest(rawData, lfData, cfg) {
   const data = cfg.useExchange ? normalizeExchangeData(rawData) : rawData;
   const lines = (data.lines || []).filter(l => !l.corrupted);
-  const lfPrice = (lfData.prices || lfData)[cfg.lifeforce] || 0;
+  const lfPrice = ((lfData && lfData.prices) || lfData || {})[cfg.lifeforce] || 0;
   const craftCost = cfg.cost * lfPrice;
   const isExchange = lines.length > 0 && lines[0].primaryValue != null;
 
@@ -379,15 +495,20 @@ function processHarvest(rawData, lfData, cfg) {
       price:  l.primaryValue ?? l.chaosValue ?? 0,
       icon:   l.icon || '',
       volume: l.volume || 0,
+      ..._harvestMarket(l),
     }))
     .filter(l => l.name && !(cfg.exclude && cfg.exclude.has(l.name)) && (!cfg.nameFilter || cfg.nameFilter(l.name)))
-    .map(l => ({ ...l, icon: (lfData.icons && lfData.icons[l.name]) || l.icon }));
+    .map(l => ({ ...l, icon: (lfData && lfData.icons && lfData.icons[l.name]) || l.icon }));
 
   if (!raw.length) return null;
 
   // Use baked-in observed weights if provided; otherwise derive from volume/price ratio.
   let probs;
+  let unweighted = [], missingWeighted = [];
   if (cfg.weights) {
+    const present = new Set(raw.map(l => l.name));
+    unweighted = raw.filter(l => !(l.name in cfg.weights)).map(l => l.name);
+    missingWeighted = Object.keys(cfg.weights).filter(n => !present.has(n));
     const wTotal = raw.reduce((s, l) => s + (cfg.weights[l.name] || 0), 0);
     probs = raw.map(l => wTotal > 0 ? (cfg.weights[l.name] || 0) / wTotal : 1 / raw.length);
   } else {
@@ -399,18 +520,18 @@ function processHarvest(rawData, lfData, cfg) {
     .map((l, i) => ({ ...l, prob: probs[i] }))
     .sort((a, b) => b.price - a.price);
 
-  const poolEv      = items.reduce((s, i) => s + i.prob * i.price, 0);
-  const craftThresh = poolEv - craftCost;
-  const cheapest    = [...items].sort((a, b) => a.price - b.price)[0].price;
-  const netEv       = poolEv - craftCost - cheapest;
+  const { poolEv, netEv, anySwap } = _applySwap(items, craftCost);
+  const craftThresh = poolEv - craftCost; // deprecated: ignores that swap excludes the input
 
-  return { items, poolEv, craftCost, craftThresh, netEv, lfPrice, lfName: cfg.lifeforce, poolSize: items.length, isExchange, showProb: !!cfg.showProb, lfCount: cfg.cost };
+  return { items, poolEv, craftCost, craftThresh, netEv, anySwap, lfPrice, lfName: cfg.lifeforce,
+           poolSize: items.length, isExchange, showProb: !!cfg.showProb, lfCount: cfg.cost,
+           unweighted, missingWeighted };
 }
 
 function processEssences(rawData, lfData) {
   const data = normalizeExchangeData(rawData);
   const lines = (data.lines || []).filter(l => !l.corrupted);
-  const lfPrice = (lfData.prices || lfData)['Primal Crystallised Lifeforce'] || 0;
+  const lfPrice = ((lfData && lfData.prices) || lfData || {})['Primal Crystallised Lifeforce'] || 0;
   const craftCost = 30 * lfPrice;
 
   const byTier = {};
@@ -421,15 +542,17 @@ function processEssences(rawData, lfData) {
     const tier = m[1];
     if (!HIGH_ESSENCE_TIERS.has(tier)) continue;
     if (!byTier[tier]) byTier[tier] = [];
-    byTier[tier].push({ name, price: line.primaryValue ?? line.chaosValue ?? 0, icon: (lfData.icons && lfData.icons[name]) || line.icon || '' });
+    byTier[tier].push({ name, price: line.primaryValue ?? line.chaosValue ?? 0,
+      icon: (lfData && lfData.icons && lfData.icons[name]) || line.icon || '',
+      volume: line.volume || 0, ..._harvestMarket(line) });
   }
 
   return Object.entries(byTier).map(([tier, items]) => {
     items.sort((a, b) => b.price - a.price);
-    const poolEv      = items.reduce((s, i) => s + i.price, 0) / items.length;
+    items.forEach(i => { i.prob = 1 / items.length; });
+    const { poolEv, netEv, anySwap } = _applySwap(items, craftCost);
     const craftThresh = poolEv - craftCost;
-    const netEv       = poolEv - craftCost - items[items.length - 1].price;
-    return { tier, items, poolEv, craftCost, craftThresh, netEv, lfPrice, poolSize: items.length };
+    return { tier, items, poolEv, craftCost, craftThresh, netEv, anySwap, lfPrice, poolSize: items.length };
   }).sort((a, b) => b.poolEv - a.poolEv);
 }
 
@@ -441,17 +564,27 @@ function processBoss(boss, version, priceData) {
   function itemPrice(d) {
     return unidPrices[d.name] ?? prices[d.name] ?? 0;
   }
-  const entryItems     = cfg.entry.map(e => ({ ...e, price: (prices[e.name] || 0) * e.qty }));
-  const entryCost      = entryItems.reduce((s, e) => s + e.price, 0);
-  const drops          = cfg.drops.map(d => ({ ...d, price: itemPrice(d) }));
-  const extraDrops     = (cfg.extraDrops || []).map(d => ({ ...d, price: itemPrice(d) }));
-  const additionalDrops = (boss.additionalDrops || []).map(d => ({ ...d, price: itemPrice(d) }));
-  const mainEv       = drops.reduce((s, d) => s + (d.rate != null ? d.rate * d.price : 0), 0);
-  const extraEv      = extraDrops.reduce((s, d) => s + (d.rate != null ? d.rate * d.price : 0), 0);
-  const additionalEv = additionalDrops.reduce((s, d) => s + (d.rate != null ? d.rate * d.price : 0), 0);
-  const dropEv       = mainEv + extraEv + additionalEv;
-  const netEv        = dropEv - entryCost;
-  return { drops, extraDrops, additionalDrops, entryItems, entryCost, dropEv, netEv };
+  const uncounted = [];
+  function mark(d) {
+    const price = itemPrice(d);
+    const counted = d.rate != null && price > 0;
+    if (!counted) uncounted.push({ name: d.name, reason: d.rate == null ? 'no-rate' : 'no-price' });
+    return { ...d, price, counted };
+  }
+  const ev = list => list.reduce((s, d) => s + (d.counted ? d.rate * d.price : 0), 0);
+  const entryItems      = cfg.entry.map(e => {
+    const unit = prices[e.name] || 0;
+    // An unpriced entry item would silently count as 0c and overstate net EV.
+    if (!(unit > 0)) uncounted.push({ name: e.name, reason: 'entry-no-price' });
+    return { ...e, price: unit * e.qty, counted: unit > 0 };
+  });
+  const entryCost       = entryItems.reduce((s, e) => s + e.price, 0);
+  const drops           = cfg.drops.map(mark);
+  const extraDrops      = (cfg.extraDrops || []).map(mark);
+  const additionalDrops = (boss.additionalDrops || []).map(mark);
+  const dropEv = ev(drops) + ev(extraDrops) + ev(additionalDrops);
+  const netEv  = dropEv - entryCost;
+  return { drops, extraDrops, additionalDrops, entryItems, entryCost, dropEv, netEv, uncounted };
 }
 
 function processFJewels(apiData) {
@@ -470,13 +603,16 @@ function processFJewels(apiData) {
   function getJewel(l) { return nameIsJewel ? l.name : (variantIsJewel ? l.variant : l.name); }
   function getPassive(l) { return nameIsJewel ? l.variant : (variantIsJewel ? l.name : l.variant); }
 
+  // Average over priced variants only; `priced`/`total` let the UI say
+  // "avg of 34 priced / 40 variants".
   function stats(items) {
     if (!items.length) return null;
     const prices = items.map(l => l.divineValue || 0).filter(p => p > 0);
     if (!prices.length) return null;
     const avg = prices.reduce((s, p) => s + p, 0) / prices.length;
     const sigma = Math.sqrt(prices.reduce((s, p) => s + (p - avg) ** 2, 0) / prices.length);
-    return { count: items.length, avg, sigma, min: Math.min(...prices), max: Math.max(...prices) };
+    return { count: items.length, priced: prices.length, total: items.length,
+             avg, sigma, min: Math.min(...prices), max: Math.max(...prices) };
   }
   function both(jewel) {
     const all = lines.filter(l => getJewel(l) === jewel);

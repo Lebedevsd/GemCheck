@@ -10,13 +10,30 @@
     var url = typeof resource === 'string' ? resource
             : (resource instanceof URL ? resource.href : (resource && resource.url) || '');
     var result = _orig(resource, opts);
+    var isPoe1     = url.indexOf('/poe2/') === -1;
     var isGem      = url.indexOf('item/overview') !== -1 && url.indexOf('SkillGem') !== -1;
     var isExchange = url.indexOf('exchange/current/overview') !== -1;
-    if (isGem || isExchange) {
+    if (isPoe1 && (isGem || isExchange)) {
       result.then(function (r) { return r.clone().json(); })
-            .then(function (d) { window.postMessage({ __gc: 1, url: url, data: d }, '*'); })
+            .then(function (d) { window.postMessage({ __gc: 1, url: url, data: d }, location.origin); })
             .catch(function () {});
     }
     return result;
   };
+
+  // SPA navigation: poe.ninja calls history.pushState/replaceState in this
+  // (MAIN) world, which the isolated content script cannot observe directly.
+  // Relay every URL change so content.js can follow league/category switches.
+  function notifyNav() {
+    try { window.postMessage({ __gcNav: 1, href: location.href }, location.origin); } catch (e) { /* ignore */ }
+  }
+  ['pushState', 'replaceState'].forEach(function (fn) {
+    var orig = history[fn];
+    if (typeof orig !== 'function') return;
+    history[fn] = function () {
+      var ret = orig.apply(this, arguments);
+      notifyNav();
+      return ret;
+    };
+  });
 })();

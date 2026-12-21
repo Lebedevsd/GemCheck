@@ -1,4 +1,4 @@
-.PHONY: pack pack-firefox deploy fetch update release screenshot clean version
+.PHONY: pack pack-firefox deploy fetch update check-gems check-api release screenshot clean version
 
 # Build distributable zip (Chrome)
 pack:
@@ -13,16 +13,24 @@ deploy: pack
 pack-firefox:
 	python3 scripts/pack_firefox.py
 
-# Scrape latest gem data from poewiki
+# Show what would change in the gem tables (RePoE download + poe.ninja cross-check), write nothing
 fetch:
-	python3 scripts/scrape_gem_colors.py
+	python3 scripts/update_gems.py --dry-run --ninja
 
-# Rewrite static gem arrays in src/content.js from fetched JSONs
+# Download RePoE, rewrite data/gem_colors*.json and the gem tables in src/data.js
 update:
-	python3 scripts/update_gems.py
+	python3 scripts/update_gems.py --ninja
 
-# Full release workflow: fetch → update → pack
-release: fetch update pack
+# Exit non-zero if src/data.js is out of date with RePoE (used by CI)
+check-gems:
+	python3 scripts/update_gems.py --check
+
+# Hit every poe.ninja endpoint the extension uses (current league auto-detected)
+check-api:
+	python3 scripts/check_api.py
+
+# Full release workflow: update gem data → pack
+release: update pack
 
 # Print current extension version from manifest
 version:

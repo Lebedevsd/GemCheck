@@ -1,5 +1,36 @@
 # Changelog
 
+## [1.3.0] – 2026-12-21
+
+### Fixed
+- **Harvest swap maths** — an item can no longer swap into itself, so it is excluded from its own outcomes; the worth-swapping verdict is now per item (▼ when its swap EV minus lifeforce cost beats its price), and hovering an item shows the expected gain
+- **Divine Font colour roll** — modelled as the best of 3 distinct gems (drawn without replacement)
+- **Refresh** now refreshes all prices for the league, not just the active tab
+- **League names** — exact league names are taken from poe.ninja instead of being guessed from the URL
+- **In-site navigation** — the panel follows poe.ninja's client-side navigation (league and category switches); if tabs are switched quickly, the latest load wins
+- **Bosses** — drops and entry items without a price or drop rate are marked "not counted" instead of silently counting as 0
+- **Forbidden Jewels** — averages show how many variants were priced out of the total
+- **Delirium Orb weights** updated for 3.30 (Skittering → Threaded; Fragmented, Abyssal and Timeless removed)
+
+### Changed
+- **Redesign** — calmer panel with one reduced colour system: five neutrals, one accent, green/red only for profit and loss, gem colours only as dots and bars; prices in plain bold figures, odds and trends in grey. Every tab now starts with the answer: best colour to roll, how many items to swap, each boss's profit per kill
+- **Gems tab** — verdict line, red/green/blue compared with bars (click a colour for its top prizes, with 7-day price change), gem names open the trade search, specific-roll list shows every version with the best one starred
+- **Harvest tabs** — ⇄ Swap / ✓ Keep labels with the profit of each swap, swaps listed first, swap cost in lifeforce and chaos, Delirium Orb data caveat now shown
+- **Two themes** — Exalted (gold, default) and Vaal (ember), switched from the header or with T; theme, position, size, Top N and level/quality are remembered via `chrome.storage.local` (new `storage` permission, no install warning)
+- **Plain-language copy** — "Avg. value" and "Profit" instead of EV, "Forbidden" tab, "Left out" with reasons, errors say what to do next; store description and README updated to match
+- **Fixed in the UI** — debug output in the Forbidden empty state, "Uber Uber Elder" column title, boss profit printed with a hyphen instead of a minus sign, red ▼ marking the profitable action
+- **Low-liquidity marking** — prices backed by only a few listings are flagged as unreliable
+- **Keyboard shortcuts** — ←/→ switch tabs, R refreshes, Esc minimises (when the panel has focus)
+- **Content scripts** now match all poe.ninja pages so in-site navigation works; the panel is still only shown on supported pages
+- **Tests** — `node --test` suite (`npm test`) and a local preview server (`scripts/preview_server.py`)
+
+### Data
+- **Gem pool updated** — 202 transfigured gems (39 r / 75 g / 88 b, was 197). New: Divine Blast of Radiance, Holy Hammers of Spirals, Holy Sweep of Hammerfalls, Reap of Butchery, Fireball of Radiation. Base colour table: 286 gems (marks, Battlemage's/General's Cry, Arcane Link, Mana-Infused Staff added; Dark Pact → Dark Bargain)
+- **New gem source** — `scripts/update_gems.py` now builds the tables from the RePoE game-data export instead of scraping poewiki (which now serves a bot-check page and produced empty lists); manual `EXCLUDE` / `FORCE_INCLUDE` overrides for gems that are in the game files but not in the game (Chain Hook of Angling, Frost Wall of Encroachment) and vice versa (Blade Trap of Greatswords / Laceration)
+- **Safer updates** — the script prints a diff, cross-checks the pool against poe.ninja (`--ninja`), refuses to write if any colour has fewer than 20 gems, and writes the `GEM_COLORS` / `TRANSFIG_GEMS` blocks in `src/data.js` (it was still targeting `content.js` and crashed); `--check` exits non-zero when `src/data.js` is out of date. `scrape_gem_colors.py` removed
+- **Health check** — `check_api.py` auto-detects the current softcore challenge league from poe.ninja instead of a hard-coded league; the daily workflow also runs the gem-pool check and alerts when the pool changes
+- **Docs** — corrected the Divine Font description (colour roll offers 3 different gems and you pick one; specific roll lets you choose the variant)
+
 ## [1.2.0] – 2026-05-01
 
 ### Added

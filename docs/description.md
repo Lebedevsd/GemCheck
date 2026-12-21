@@ -4,7 +4,7 @@
 *(132 char limit — used in Chrome Web Store search results)*
 
 ```
-Transfigured gem EV for the Labyrinth Divine Font + Harvest swap EV for Catalysts, Essences, and Delirium Orbs. poe.ninja pricing.
+See which Path of Exile gambles pay off: Divine Font gems, Harvest swaps and boss kills, with live poe.ninja prices.
 ```
 
 ---
@@ -13,82 +13,62 @@ Transfigured gem EV for the Labyrinth Divine Font + Harvest swap EV for Catalyst
 *(Chrome Web Store listing page)*
 
 ```
-GemCheck overlays a floating panel on poe.ninja's skill gem price page and
-instantly tells you which transfigured gems are worth hunting at the
-Labyrinth Divine Font.
+GemCheck adds a small panel to poe.ninja that answers one question:
+is this gamble worth it right now?
 
-─── HOW THE DIVINE FONT WORKS ───────────────────────────────────────────
+It uses the live prices of the league you are looking at. No setup.
 
-The Divine Font offers two ways to transfigure a gem:
+─── WHAT IT TELLS YOU ───────────────────────────────────────────────
 
-  Color Roll — insert any gem of a colour and receive a random transfigured
-  gem from that colour's entire pool (equal chance for each gem in the pool).
+  DIVINE FONT (Skill Gems page)
 
-  Specific Roll — insert a specific base gem and receive one of that gem's
-  transfigured variants at random (equal chance per variant).
+  • Which colour to roll. Put a normal gem in the Font and it shows you
+    3 random transfigured gems of that colour; you keep one. GemCheck
+    shows what that is worth on average for red, green and blue, plus
+    the top prizes and your chance to see each.
 
-GemCheck calculates the expected value (EV) and hit probabilities for both
-modes so you can make informed decisions before you run the lab.
+  • Which gem to transfigure. Put in a specific gem and you choose the
+    version you get. GemCheck ranks the gems by their priciest version.
 
-─── FEATURES ────────────────────────────────────────────────────────────
+  • Pick the gem level and quality you actually sell at, and see what
+    20% quality would cost you in Gemcutter's Prisms.
 
-  DIVINE FONT (Transfigured Gems)
+  HARVEST SWAPS (Currency, Essences, Delirium Orbs, Astrolabes pages)
 
-  • Color Roll Bingo — for each colour (Red / Green / Blue) shows the top
-    target gems with their hit probability and current sell price.
+  • Swap or keep, for every item. A swap costs lifeforce and gives you
+    a different random item of the same kind. GemCheck marks the ones
+    where you come out ahead on average, and by how much.
 
-  • Best Specific Gems — a combined cross-colour ranking of all base gems
-    sorted by EV, with every variant's probability and sell price listed.
+  • Catalyst and Delirium Orb chances come from about 2,000 real swaps
+    recorded by lifewithoutpants_ on YouTube.
 
-  • Gem level / quality filter — choose between lvl 1 q0%, lvl 1 q20%,
-    lvl 20 q0%, or lvl 20 q20% to match what you actually sell.
+  FORBIDDEN JEWELS (Forbidden Jewels page)
 
-  • Gemcutter's Prism price — shown in the status bar alongside ×20 cost
-    so you can quickly judge whether quality is worth it.
+  • What a Forbidden Flame or Forbidden Flesh sells for on average,
+    with the cheapest and priciest passive, in divines.
 
-  HARVEST SWAP (Orbs of Alteration)
+  BOSSES (Fragments page)
 
-  • Catalysts — expected value for swapping Catalysts via the Harvest
-    crafting bench, ranked by EV with individual hit probabilities.
+  • What a kill pays on average for each pinnacle boss, normal and
+    uber, and what is left after paying for the fragments.
 
-  • Essences — same EV analysis for Essence swaps.
+─── HOW TO USE IT ───────────────────────────────────────────────────
 
-  • Delirium Orbs — EV for Delirium Orb swaps using experimental
-    drop-weight data (credit: lifewithoutpants_ on YouTube).
+Open poe.ninja › Economy › your league, then Skill Gems, Currency,
+Essences, Delirium Orbs, Astrolabes, Forbidden Jewels or Fragments.
+The panel appears on its own. Drag it, resize it, minimise it.
+Press Refresh for the latest prices. Two colour themes (Exalted and
+Vaal); the panel remembers your theme, position, size and settings.
 
-  • Astrolabes — EV for Astrolabe swaps (400 Primal Lifeforce per swap).
+─── GOOD TO KNOW ────────────────────────────────────────────────────
 
-  FORBIDDEN JEWELS
-
-  • Forbidden Flame / Forbidden Flesh — average price per passive variant
-    in divines, with and without the 7 hidden ascendancy passives that are
-    unavailable in-game. Shows avg, σ (std dev), min, and max.
-
-  GENERAL
-
-  • Live pricing — pulls directly from poe.ninja's API for the current
-    league. Data is cached for 5 minutes; a Refresh button busts the cache.
-
-  • League auto-detection — reads the league from the poe.ninja URL, so it
-    always shows data for the league you are browsing.
-
-  • Responsive panel — widens into a two-column grid layout at larger sizes;
-    draggable and resizable, minimise or close when not needed.
-
-  • Configurable Top N — choose how many items to show per section (3 / 5 / 8).
-
-─── USAGE ───────────────────────────────────────────────────────────────
-
-Navigate to poe.ninja › Economy › [your league] › Skill Gems (or Currency,
-Essences, Delirium Orbs). The GemCheck panel appears automatically.
-
-─── NOTES ───────────────────────────────────────────────────────────────
-
-  • Prices shown are raw sell prices (cheapest non-corrupted listing on
-    poe.ninja). Base gem cost, lab fees, and orb costs are not deducted.
-  • Harvest swap EVs use baked-in experimental drop weights; individual
-    results will vary.
-  • This extension only runs on poe.ninja. No data is collected, stored,
-    or sent anywhere.
-  • Gem pool data sourced from the Path of Exile wiki.
+  • Averages are averages. One roll can be much better or much worse.
+  • Prices are the cheapest listings on poe.ninja. The cost of the
+    base gem and of running the Lab is not subtracted.
+  • Items with very few listings are dimmed: their price may be off.
+  • Delirium Orb swap chances were measured before 3.29, so treat
+    them as a rough guide.
+  • The Font can give 202 transfigured gems (39 red, 75 green, 88 blue).
+  • GemCheck only runs on poe.ninja. It collects nothing and sends
+    nothing anywhere.
 ```

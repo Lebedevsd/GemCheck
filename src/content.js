@@ -2,11 +2,14 @@
 (function () {
   'use strict';
 
+  // Content scripts are injected on every poe.ninja page (so client-side
+  // navigation from e.g. the home page still works); the panel itself is only
+  // shown on supported PoE1 economy pages.
   function tabFromUrl() {
     const p = location.pathname;
+    if (!p.includes('/economy/') || p.startsWith('/poe2')) return null;
     if (p.includes('skill-gems'))    return 'gems';
     if (p.includes('delirium-orbs')) return 'delirium';
-    if (p.includes('fossils'))       return 'fossils';
     if (p.includes('currency')) return 'catalysts';
     if (p.includes('essences'))      return 'essences';
     if (p.includes('astrolabes'))      return 'astrolabes';
@@ -16,282 +19,391 @@
     return null;
   }
 
-  if (!tabFromUrl()) return;
-
   // ─── Data tables live in src/data.js ─────────────────────────────────────
   // GEM_COLORS · TRANSFIG_GEMS · HARVEST_TABS · BOSS_DATA · HIGH_ESSENCE_TIERS
   // COLOR_META · HIDDEN_ASCENDANCIES · TAB_API_HINT
 
+  // ─── Pure formatting helpers (covered by tests/ui-helpers.test.js) ─────────
+  const MINUS = '\u2212';
 
+  // Chaos amount: "98c", "2.3c", "0.04c", "1.4kc"
   function fmtC(v) {
-    if (v == null) return '—';
-    if (v >= 1000) return (v / 1000).toFixed(1) + 'k c';
-    if (v >= 100)  return Math.round(v) + 'c';
-    if (v > 0 && v < 0.1) return v.toFixed(2) + 'c';
-    return v.toFixed(1) + 'c';
+    if (v == null || !isFinite(v)) return '\u2014';
+    const a = Math.abs(v);
+    const sign = v < 0 ? MINUS : '';
+    if (a >= 1000) return sign + (a / 1000).toFixed(1) + 'kc';
+    if (a >= 100)  return sign + Math.round(a) + 'c';
+    if (a > 0 && a < 0.1) return sign + a.toFixed(2) + 'c';
+    return sign + a.toFixed(1) + 'c';
+  }
+
+  // Signed chaos amount with a real minus sign: "+1.2c" / "−368c"
+  function fmtSigned(v) {
+    if (v == null || !isFinite(v)) return '\u2014';
+    return (v >= 0 ? '+' : MINUS) + fmtC(Math.abs(v));
+  }
+
+  // Divines: "26.5 div", "768 div", "0.06 div"
+  function fmtD(d) {
+    if (d == null || !isFinite(d)) return '\u2014';
+    const a = Math.abs(d);
+    const s = a >= 100 ? String(Math.round(d)) : a >= 1 ? d.toFixed(1) : d.toFixed(2);
+    return s + '\u00a0div';
   }
 
   function pct(p) { return (p * 100).toFixed(1) + '%'; }
 
-  // ─── API + processing live in src/loader.js ────────────────────────────────
+  // 7-day change in percent (poe.ninja sparkLine.totalChange): "▲ 19%"
+  function fmtTrend(t) {
+    if (t == null || !isFinite(t)) return '';
+    const r = Math.round(t);
+    if (r > 0) return '\u25B2\u00a0' + r + '%';
+    if (r < 0) return '\u25BC\u00a0' + Math.abs(r) + '%';
+    return '\u2013\u00a00%';
+  }
+
+  // "1 of 29" for a 3/88 chance
+  function oneIn(p) {
+    if (!(p > 0)) return null;
+    return Math.max(1, Math.round(1 / p));
+  }
+
+  function shortLifeforce(name) {
+    return String(name || 'Lifeforce').replace(/\s*Crystallised\s+/, ' ');
+  }
+
+  // Trade-site search for a gem line, built from poe.ninja's tradeFilter.
+  // Pins the level poe.ninja priced at and leaves out corrupted gems, the same
+  // gems GemCheck prices. SSF leagues have no trade, so no link there.
+  function tradeUrl(leagueName, tradeFilter) {
+    if (!leagueName || /\bSSF\b/i.test(leagueName)) return null;
+    if (!tradeFilter || typeof tradeFilter !== 'object' || !tradeFilter.query || typeof tradeFilter.query !== 'object') return null;
+    let query;
+    try { query = JSON.parse(JSON.stringify(tradeFilter.query)); } catch (e) { return null; }
+    if (!query.type) return null;
+    query.filters = query.filters || {};
+    query.filters.misc_filters = query.filters.misc_filters || {};
+    const mf = query.filters.misc_filters.filters = query.filters.misc_filters.filters || {};
+    if (mf.gem_level && mf.gem_level.min != null && mf.gem_level.max == null) mf.gem_level.max = mf.gem_level.min;
+    if (!mf.quality) mf.quality = { max: 0 };  // poe.ninja omits quality for 0% gems
+    if (!mf.corrupted) mf.corrupted = { option: 'false' };
+    if (!query.status) query.status = { option: 'online' };
+    const q = { query, sort: { price: 'asc' } };
+    return 'https://www.pathofexile.com/trade/search/' + encodeURIComponent(leagueName)
+      + '?q=' + encodeURIComponent(JSON.stringify(q));
+  }
+
+  function ninjaGemUrl(slug, detailsId) {
+    if (!slug || !detailsId) return null;
+    return 'https://poe.ninja/poe1/economy/' + encodeURIComponent(slug) + '/skill-gems/' + encodeURIComponent(detailsId);
+  }
+
+  // Loader errors → one plain sentence that says what to do next.
+  function friendlyError(err) {
+    const m = String((err && err.message) || err || '');
+    const h = m.match(/HTTP (\d{3})/);
+    if (h) return `poe.ninja isn\u2019t answering right now (error ${h[1]}). Try again in a minute.`;
+    if (/logged in|No data from stash/i.test(m)) return 'poe.ninja sent no prices. Sign in to poe.ninja, then press Refresh.';
+    if (/No data returned|No stash data/i.test(m)) return 'poe.ninja has no prices for this league yet.';
+    return 'Couldn\u2019t load prices. Press Refresh to try again.';
+  }
+
+  function escHtml(s) {
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  const THEMES = { exalted: 'Exalted', vaal: 'Vaal' };
+  function otherTheme(t) { return t === 'vaal' ? 'exalted' : 'vaal'; }
+
+  // Test hook: tests load this file in a vm with __GC_TEST__ defined and get
+  // the pure helpers without touching the DOM.
+  if (typeof __GC_TEST__ === 'object' && __GC_TEST__) {
+    Object.assign(__GC_TEST__, { fmtC, fmtSigned, fmtD, fmtTrend, oneIn, shortLifeforce, tradeUrl, ninjaGemUrl, friendlyError, escHtml, otherTheme });
+    return;
+  }
+
+  // ─── Preferences (chrome.storage.local; never poe.ninja's localStorage) ────
+  const PREFS_KEY = 'gemcheckPrefs';
+  let prefsCache = null;
+  let prefsTimer = 0;
+  let prefsRead = false;   // true once storage answered; never write before
+  let prefsDirty = false;
+
+  function storageArea() {
+    try {
+      return (typeof chrome !== 'undefined' && chrome && chrome.storage && chrome.storage.local) || null;
+    } catch (e) { return null; }
+  }
+  function readLastError() {
+    try { return typeof chrome !== 'undefined' && chrome.runtime ? chrome.runtime.lastError : null; } catch (e) { return null; }
+  }
+
+  function loadPrefs() {
+    if (prefsCache) return Promise.resolve(prefsCache);
+    return new Promise(resolve => {
+      let done = false;
+      const finish = v => {
+        if (done) return;
+        done = true;
+        prefsCache = v && typeof v === 'object' ? v : {};
+        resolve(prefsCache);
+      };
+      // The real read; if it comes after the timeout, merge changes made
+      // since then on top of it instead of overwriting the stored prefs.
+      const arrive = v => {
+        readLastError();
+        const stored = v && typeof v === 'object' ? v : {};
+        if (done) prefsCache = Object.assign({}, stored, prefsCache || {});
+        prefsRead = true;
+        finish(stored);
+        if (prefsDirty) flushPrefs();
+      };
+      const area = storageArea();
+      if (!area) { prefsRead = true; finish({}); return; }
+      setTimeout(() => finish({}), 800);  // never hold the panel back
+      try {
+        area.get(PREFS_KEY, res => arrive(res && res[PREFS_KEY]));
+      } catch (e) { finish({}); }
+    });
+  }
+
+  function flushPrefs() {
+    clearTimeout(prefsTimer);
+    prefsTimer = setTimeout(() => {
+      const area = storageArea();
+      if (!area || !prefsRead) return;
+      prefsDirty = false;
+      try { area.set({ [PREFS_KEY]: prefsCache }, () => { readLastError(); }); } catch (e) { /* extension reloaded */ }
+    }, 250);
+  }
+
+  function savePrefs(patch) {
+    prefsCache = Object.assign(prefsCache || {}, patch);
+    prefsDirty = true;
+    if (prefsRead) flushPrefs();  // otherwise written once the read arrives
+  }
+
 
   // ─── CSS (Shadow DOM) ─────────────────────────────────────────────────────
+  // Every colour is a --gc-* token on #panel; the two themes only swap tokens.
   const CSS = `
-    :host { all: initial; font-family: 'Segoe UI', system-ui, sans-serif; font-size: 13px; color: #c9d1d9; }
+    :host { all: initial; }
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
     #panel {
-      background: #0d1117;
-      border: 1px solid #30363d;
-      border-radius: 10px;
-      width: 620px;
+      --gc-page: #0a0e16; --gc-surface: #10161f; --gc-text: #e7eaf0; --gc-text-2: #9aa3b2; --gc-line: #263041;
+      --gc-accent: #e9b64f; --gc-pos: #4fc48b; --gc-neg: #f27a6e; --gc-gem-b: #6aa7ff;
+      --gc-gem-r: var(--gc-neg); --gc-gem-g: var(--gc-pos);
+      font: 13px/1.4 system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+      color: var(--gc-text);
+      background: var(--gc-surface);
+      border: 1px solid var(--gc-line);
+      border-radius: 12px;
+      width: 460px;
       max-height: 88vh;
       display: flex;
       flex-direction: column;
-      box-shadow: 0 12px 40px rgba(0,0,0,.7);
+      box-shadow: 0 18px 40px rgba(0,0,0,.45), 0 0 0 1px rgba(0,0,0,.3);
       overflow: hidden;
       position: relative;
+      scrollbar-color: var(--gc-line) transparent;
     }
+    #panel[data-theme="vaal"] {
+      --gc-page: #0e0b09; --gc-surface: #16110e; --gc-text: #ede3d1; --gc-text-2: #a99b87; --gc-line: #322920;
+      --gc-accent: #f2894a; --gc-pos: #a3c860; --gc-neg: #ee6a86; --gc-gem-b: #78a8ec;
+    }
+    #panel:focus { outline: none; }
+    button, select, a { font: inherit; color: inherit; }
+    :focus-visible { outline: 2px solid var(--gc-accent); outline-offset: 2px; }
+    .num { font-variant-numeric: tabular-nums; }
+    .pos { color: var(--gc-pos); }
+    .neg { color: var(--gc-neg); }
+    .hl  { color: var(--gc-accent); }
+    .sub { font-size: 12px; color: var(--gc-text-2); }
 
     /* ── Header ── */
     #hdr {
-      background: #161b22;
-      padding: 10px 14px;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      cursor: grab;
-      user-select: none;
-      border-bottom: 1px solid #30363d;
-      flex-shrink: 0;
+      display: flex; align-items: center; gap: 8px;
+      padding: 8px 8px 8px 12px;
+      border-bottom: 1px solid var(--gc-line);
+      cursor: grab; user-select: none; flex-shrink: 0;
     }
     #hdr:active { cursor: grabbing; }
-    #title { font-weight: 700; font-size: 14px; color: #e6b450; }
+    #logo { display: block; flex-shrink: 0; }
+    #title { font-size: 14px; font-weight: 650; white-space: nowrap; }
     #league-badge {
-      font-size: 13px; padding: 4px 9px;
-      background: #1f2937; color: #9ca3af;
-      border: 1px solid #374151; border-radius: 10px;
-      flex: 1; text-align: center;
-      white-space: normal; word-break: break-word; line-height: 1.3;
+      font-size: 12px; color: var(--gc-text-2);
+      border: 1px solid var(--gc-line); border-radius: 999px; padding: 0 8px;
+      min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     }
-    .hbtn {
-      background: #21262d; border: 1px solid #30363d;
-      color: #c9d1d9; border-radius: 5px;
-      padding: 0 9px; cursor: pointer; font-size: 12px;
-      height: 24px; line-height: 24px;
-      transition: background .15s;
+    .sp { flex: 1; }
+    .ib {
+      appearance: none; background: none; border: 0; cursor: pointer;
+      height: 26px; min-width: 26px; padding: 0 6px; border-radius: 6px;
+      display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+      color: var(--gc-text-2); font-size: 12px; white-space: nowrap;
     }
-    .hbtn:hover { background: #30363d; }
-    .hbtn.red:hover { background: #3d1f1f; border-color: #6e3030; color: #f85149; }
+    .ib:hover { background: var(--gc-line); color: var(--gc-text); }
+    .ib svg { display: block; flex-shrink: 0; }
 
-    /* ── Controls ── */
+    /* ── Tabs ── */
+    #tabs {
+      display: flex; gap: 2px; padding: 0 6px;
+      border-bottom: 1px solid var(--gc-line);
+      overflow-x: auto; scrollbar-width: none; flex-shrink: 0;
+    }
+    #tabs::-webkit-scrollbar { display: none; }
+    .tab {
+      appearance: none; background: none; border: 0; border-bottom: 2px solid transparent;
+      padding: 8px 6px 6px; font-size: 12px; color: var(--gc-text-2);
+      cursor: pointer; white-space: nowrap; user-select: none;
+    }
+    .tab:hover { color: var(--gc-text); }
+    .tab.active { color: var(--gc-text); border-bottom-color: var(--gc-accent); font-weight: 600; }
+    .tab:focus-visible { outline-offset: -2px; }
+
+    /* ── Controls (Gems) ── */
     #ctrl {
-      padding: 7px 14px;
-      display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
-      border-bottom: 1px solid #21262d;
-      background: #0d1117;
-      flex-shrink: 0;
+      display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+      padding: 8px 14px; border-bottom: 1px solid var(--gc-line);
+      font-size: 12px; color: var(--gc-text-2); flex-shrink: 0;
     }
-    .cl { font-size: 11px; color: #8b949e; display: flex; align-items: center; gap: 5px; }
-    #font-badge {
-      margin-left: auto; font-size: 11px; color: #e6b450;
-      background: rgba(230,180,80,.08); border: 1px solid rgba(230,180,80,.3);
-      border-radius: 8px; padding: 2px 8px; cursor: help; font-weight: 600;
+    .ctl { display: flex; align-items: center; gap: 6px; }
+    select {
+      background: var(--gc-page); color: var(--gc-text);
+      border: 1px solid var(--gc-text-2); border-radius: 6px;
+      padding: 2px 6px; font-size: 12px; cursor: pointer;
     }
-    select, input[type=number] {
-      background: #161b22; border: 1px solid #30363d;
-      color: #c9d1d9; border-radius: 4px; padding: 2px 7px; font-size: 12px;
-    }
-    input[type=number] { width: 52px; }
-    select { cursor: pointer; }
-    select:focus, input:focus { outline: 1px solid #388bfd; border-color: #388bfd; }
+    select:focus-visible { outline-offset: 1px; }
 
-    /* ── Status ── */
-    #status {
-      padding: 5px 14px; font-size: 11px; color: #8b949e;
-      flex-shrink: 0; min-height: 24px; line-height: 1.6;
-    }
-    #status.err { color: #f85149; }
-    #status.load { color: #388bfd; }
+    /* ── Body ── */
+    #body { overflow-y: auto; flex: 1; min-height: 0; }
+    #body.wide { display: grid; grid-template-columns: 1fr 1fr; align-content: start; }
+    #body.wide > .full { grid-column: 1 / -1; }
+    #body.wide > .half:nth-child(odd of .half) { border-right: 1px solid var(--gc-line); }
+    .sec { padding: 12px 14px; border-bottom: 1px solid var(--gc-line); min-width: 0; }
+    .empty { padding: 24px 14px; text-align: center; color: var(--gc-text-2); font-size: 12px; }
 
-    /* ── Scroll body ── */
-    #body { overflow-y: auto; flex: 1; min-height: 0; padding: 10px 12px; display: flex; flex-direction: column; gap: 12px; }
-    #body.grid-layout { display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: auto; align-content: start; }
-    #body.grid-layout .ccard-full { grid-column: 1 / -1; }
+    /* ── Verdict ── */
+    .vline { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 10px; flex-wrap: wrap; }
+    .vlabel { color: var(--gc-text-2); }
+    .vval { font-size: 14px; font-weight: 650; display: flex; align-items: center; gap: 6px; }
+    .vtitle { font-size: 14px; font-weight: 650; }
+    .sep { color: var(--gc-text-2); font-weight: 400; }
+    .kicker { font-size: 12px; font-weight: 600; color: var(--gc-text-2); margin-bottom: 3px; }
+    .verdict .sub { margin-top: 3px; }
+    .note { font-size: 12px; color: var(--gc-text-2); margin-top: 6px; }
 
-    /* ── Resize handle ── */
-    #resize-handle {
-      position: absolute; bottom: 3px; right: 3px;
-      width: 12px; height: 12px;
-      cursor: nwse-resize;
-      opacity: .3;
-      background: linear-gradient(135deg, transparent 40%, #8b949e 40%, #8b949e 55%, transparent 55%, transparent 70%, #8b949e 70%, #8b949e 85%, transparent 85%);
+    /* ── Colour rows ── */
+    .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; display: inline-block; background: var(--c); }
+    .dot.lg { width: 10px; height: 10px; }
+    .crow {
+      appearance: none; background: none; border: 0; cursor: pointer; text-align: left;
+      display: grid; grid-template-columns: 10px 46px 62px 1fr 56px; align-items: center; gap: 8px;
+      width: calc(100% + 16px); padding: 5px 8px; margin: 0 -8px; border-radius: 6px;
     }
-    #resize-handle:hover { opacity: .7; }
-    #resize-handle-left {
-      position: absolute; bottom: 3px; left: 3px;
-      width: 12px; height: 12px;
-      cursor: nesw-resize;
-      opacity: .3;
-      background: linear-gradient(225deg, transparent 40%, #8b949e 40%, #8b949e 55%, transparent 55%, transparent 70%, #8b949e 70%, #8b949e 85%, transparent 85%);
-    }
-    #resize-handle-left:hover { opacity: .7; }
+    .crow:hover { background: color-mix(in srgb, var(--gc-line) 55%, transparent); }
+    .crow.sel { background: var(--gc-line); }
+    .crow.sel .cname, .crow.sel .cval { font-weight: 650; }
+    .cname { font-size: 13px; }
+    .cn { font-size: 12px; color: var(--gc-text-2); }
+    .bar { height: 6px; border-radius: 3px; background: var(--gc-line); overflow: hidden; }
+    .crow.sel .bar { background: var(--gc-surface); }
+    .bar i { display: block; height: 100%; border-radius: 3px; background: var(--c); }
+    .cval { text-align: right; font-size: 13px; }
 
-    /* ── Color card ── */
-    .ccard {
-      border-radius: 8px; border: 1px solid var(--border);
-      background: var(--bg); overflow: hidden;
-      flex-shrink: 0;
-    }
-    .ccard-hdr {
-      padding: 7px 12px;
-      display: flex; align-items: center; gap: 8px;
-      border-bottom: 1px solid var(--border);
-      cursor: pointer; user-select: none;
-    }
-    .ccard-hdr:hover { background: rgba(255,255,255,.03); }
-    .ccard.collapsed .ccard-hdr { border-bottom: none; }
-    .ccard.collapsed .col { display: none; }
-    .chevron { font-size: 10px; color: #8b949e; flex-shrink: 0; transition: transform .15s; }
-    .ccard.collapsed .chevron { transform: rotate(-90deg); }
-    .cbadge {
-      font-weight: 700; font-size: 12px;
-      padding: 2px 10px; border-radius: 8px;
-      background: var(--accent); color: #0d1117;
-    }
-    .ccard-title { font-weight: 600; font-size: 12px; color: var(--accent); flex: 1; }
-    .pool-ev { font-size: 11px; color: #8b949e; }
-    .pool-ev strong { color: #e6b450; }
+    /* ── Section heads ── */
+    .shd { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+    .shd .sub { font-weight: 400; text-align: right; }
 
-    /* ── Card body ── */
-    .col { padding: 8px 10px; }
-    .col-title {
-      font-size: 10px; text-transform: uppercase; letter-spacing: .6px;
-      color: #8b949e; font-weight: 600; margin-bottom: 6px;
+    /* ── Item rows (gems, harvest) ── */
+    .grow, .hrow { display: flex; align-items: center; gap: 8px; padding: 3px 0; min-height: 28px; }
+    .gi { width: 20px; height: 20px; flex-shrink: 0; object-fit: contain; display: block; }
+    .gn {
+      flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      color: var(--gc-text); text-decoration: none;
     }
+    a.gn:hover { text-decoration: underline; text-underline-offset: 2px; }
+    a.gn:focus-visible { outline-offset: 0; }
+    .gp { font-weight: 600; min-width: 52px; text-align: right; white-space: nowrap; }
+    .tr { font-size: 12px; min-width: 46px; text-align: right; white-space: nowrap; color: var(--gc-text-2); }
+    .liq { font-size: 12px; color: var(--gc-text-2); white-space: nowrap; flex-shrink: 0; }
+    .tag { font-size: 12px; color: var(--gc-text-2); white-space: nowrap; flex-shrink: 0; }
+    .dim .gn, .dim .gp { color: var(--gc-text-2); font-weight: 400; }
+    .dim .gi { opacity: .55; }
 
-    /* ── Gem rows – single flat line ── */
-    .gem-row {
-      display: flex; align-items: center; gap: 5px;
-      margin-bottom: 3px; cursor: default;
-    }
-    .gem-row:last-child { margin-bottom: 0; }
-    .gem-icon { width: 18px; height: 18px; object-fit: contain; flex-shrink: 0; }
-    .gem-name {
-      font-size: 12px; font-weight: 500; flex: 1; min-width: 0;
-      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-    }
-    .gem-price { font-size: 12px; color: #e6b450; font-weight: 600; white-space: nowrap; }
-    .gem-prob  { font-size: 10px; color: #3fb950; white-space: nowrap; flex-shrink: 0; }
-    .gem-tag   { font-size: 10px; color: #8b949e; white-space: nowrap; flex-shrink: 0; }
-    .gem-dot   { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; display: inline-block; }
+    /* ── Specific roll ── */
+    .pick { padding: 2px 0 6px; }
+    .vers { padding-left: 44px; }
+    .vrow { display: flex; align-items: baseline; gap: 8px; font-size: 12px; padding: 1px 0; color: var(--gc-text-2); }
+    .vrow .gn { color: inherit; }
+    .vrow .vp { white-space: nowrap; text-align: right; min-width: 52px; }
+    .vrow.best { color: var(--gc-text); font-weight: 600; }
+    .vrow.best .gn::before { content: '\\2605\\00a0'; color: var(--gc-accent); }
 
-    /* Variant indent rows */
-    .variants { padding-left: 23px; margin-top: 1px; margin-bottom: 3px; }
-    .v-row {
-      display: flex; gap: 4px; align-items: baseline;
-      margin-bottom: 1px; font-size: 11px;
-    }
-    .v-name  { flex: 1; color: #c9d1d9; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .v-price { color: #e6b450; white-space: nowrap; }
-    .v-prob  { color: #3fb950; white-space: nowrap; font-size: 10px; }
+    /* ── Harvest ── */
+    .ind { font-size: 12px; min-width: 56px; white-space: nowrap; flex-shrink: 0; }
+    .ind.keep { color: var(--gc-text-2); }
+    .ind.swap { color: var(--gc-pos); font-weight: 600; }
+    .ch { font-size: 12px; color: var(--gc-text-2); min-width: 44px; text-align: right; white-space: nowrap; }
+    .gain { font-size: 12px; min-width: 50px; text-align: right; white-space: nowrap; font-weight: 600; }
+    .hhd { min-height: 0; padding: 0 0 4px; font-size: 12px; color: var(--gc-text-2); }
+    .hhd .gp, .hhd .gain { font-weight: 400; color: var(--gc-text-2); font-size: 12px; }
+    .hhd .gi { height: 0; }
 
-    /* ── Empty / skeleton ── */
-    .empty { text-align: center; padding: 20px; color: #8b949e; font-size: 12px; }
+    /* ── Forbidden ── */
+    .tbl { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 8px; }
+    .tbl th { text-align: right; font-weight: 400; color: var(--gc-text-2); padding: 2px 0 4px 10px; white-space: nowrap; }
+    .tbl td { text-align: right; padding: 3px 0 3px 10px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .tbl th:first-child, .tbl td:first-child { text-align: left; padding-left: 0; }
+    .tbl td:first-child { white-space: normal; }
+    [title].help { cursor: help; text-decoration: underline dotted; text-underline-offset: 3px; }
+
+    /* ── Bosses ── */
+    .bhd {
+      appearance: none; background: none; border: 0; cursor: pointer; text-align: left;
+      width: 100%; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap;
+    }
+    .bname { font-size: 14px; font-weight: 650; }
+    .bverdict { font-size: 12px; color: var(--gc-text-2); margin-left: auto; font-weight: 600; }
+    .chev { font-size: 13px; line-height: 1; color: var(--gc-text-2); display: inline-block; transition: transform .15s; }
+    .collapsed .chev { transform: rotate(-90deg); }
+    .collapsed .bbody { display: none; }
+    .bcols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .bcol { min-width: 0; }
+    .bcol-title { font-size: 12px; font-weight: 600; color: var(--gc-text-2); padding-bottom: 3px; margin-top: 10px; border-bottom: 1px solid var(--gc-line); }
+    .blabel { font-size: 12px; color: var(--gc-text-2); margin: 10px 0 3px; }
+    .blabel .sub { margin-left: 4px; }
+    .bsum { font-size: 12px; color: var(--gc-text-2); margin: 4px 0 4px; }
+    .bsum b { color: var(--gc-text); font-weight: 600; }
+    .bsum .pos, .bsum .neg { font-weight: 600; }
+    .drow { display: flex; align-items: baseline; gap: 6px; font-size: 12px; padding: 1px 0; }
+    .rate { min-width: 34px; text-align: right; color: var(--gc-text-2); flex-shrink: 0; white-space: nowrap; }
+    .dn { flex: 1; min-width: 0; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+    .dp { font-weight: 600; white-space: nowrap; }
+    .drow.dim .dn, .drow.dim .dp { color: var(--gc-text-2); font-weight: 400; }
 
     /* ── Footer ── */
     #footer {
-      flex-shrink: 0;
-      border-top: 1px solid #21262d;
-      padding: 8px 14px;
-      text-align: center;
+      display: flex; align-items: center; gap: 10px;
+      padding: 7px 14px; border-top: 1px solid var(--gc-line); flex-shrink: 0;
     }
-    #footer a {
-      display: inline-block;
-      font-size: 13px; font-weight: 600;
-      text-decoration: none;
-      padding: 5px 18px;
-      border-radius: 20px;
-      background: #21262d;
-      color: #8b949e;
-      border: 1px solid #30363d;
-      transition: background .2s, color .2s, box-shadow .2s, border-color .2s, transform .15s;
-    }
-    #footer a:hover {
-      background: linear-gradient(45deg, #f09433, #e6683c, #dc2743, #cc2366, #bc1888);
-      color: #fff;
-      border-color: transparent;
-      box-shadow: 0 0 14px rgba(220,39,67,.7), 0 0 32px rgba(188,24,136,.5);
-      transform: scale(1.04);
-    }
+    #status { flex: 1; min-width: 0; font-size: 12px; color: var(--gc-text-2); line-height: 1.4; }
+    #status.err { color: var(--gc-text); }
+    #coffee { font-size: 12px; color: var(--gc-text-2); text-decoration: none; white-space: nowrap; }
+    #coffee:hover { color: var(--gc-accent); }
 
-    /* ── Tab bar ── */
-    #tabs {
-      display: flex; border-bottom: 1px solid #21262d;
-      background: #0d1117; flex-shrink: 0; overflow-x: auto;
-    }
-    .tab {
-      padding: 6px 12px; font-size: 12px; font-weight: 500;
-      color: #8b949e; cursor: pointer; white-space: nowrap;
-      border-bottom: 2px solid transparent;
-      transition: color .15s, border-color .15s; user-select: none;
-    }
-    .tab:hover { color: #c9d1d9; }
-    .tab.active { color: #e6b450; border-bottom-color: #e6b450; }
+    /* ── Resize handles ── */
+    #resize-handle, #resize-handle-left { position: absolute; bottom: 2px; width: 12px; height: 12px; opacity: .35; }
+    #resize-handle { right: 2px; cursor: nwse-resize;
+      background: linear-gradient(135deg, transparent 40%, var(--gc-text-2) 40%, var(--gc-text-2) 55%, transparent 55%, transparent 70%, var(--gc-text-2) 70%, var(--gc-text-2) 85%, transparent 85%); }
+    #resize-handle-left { left: 2px; cursor: nesw-resize;
+      background: linear-gradient(225deg, transparent 40%, var(--gc-text-2) 40%, var(--gc-text-2) 55%, transparent 55%, transparent 70%, var(--gc-text-2) 70%, var(--gc-text-2) 85%, transparent 85%); }
+    #resize-handle:hover, #resize-handle-left:hover { opacity: .8; }
 
-    /* ── Harvest layout ── */
-    .harvest-summary {
-      padding: 6px 10px; background: rgba(255,255,255,.03); border-radius: 4px;
-      margin-bottom: 8px; font-size: 11px; color: #8b949e;
-      display: flex; flex-direction: column; gap: 2px;
-    }
-    .harvest-summary strong { color: #c9d1d9; }
-    .h-row {
-      display: flex; align-items: center; gap: 5px; font-size: 12px; margin-bottom: 2px;
-    }
-    .h-row:last-child { margin-bottom: 0; }
-    .h-indicator { font-size: 10px; flex-shrink: 0; width: 10px; text-align: center; }
-    .break-even-line {
-      text-align: center; font-size: 10px; color: #8b949e;
-      padding: 3px 0; letter-spacing: 1px; margin: 2px 0;
-    }
-    .harvest-legend {
-      font-size: 11px; color: #8b949e; margin-bottom: 7px;
-      padding: 5px 8px; border-left: 2px solid #30363d;
-      line-height: 1.5;
-    }
-    .harvest-legend strong { color: #c9d1d9; }
-    .harvest-legend p + p { margin-top: 4px; }
-
-    /* ── Boss layout ── */
-    .boss-cols-wrap { display: flex; gap: 12px; }
-    .boss-col { flex: 1; min-width: 0; }
-    .boss-col-title {
-      font-size: 10px; text-transform: uppercase; letter-spacing: .6px;
-      color: #8b949e; font-weight: 600; margin-bottom: 5px;
-      padding-bottom: 4px; border-bottom: 1px solid #21262d;
-    }
-    .boss-section-title {
-      font-size: 10px; text-transform: uppercase; letter-spacing: .5px;
-      color: #8b949e; font-weight: 600; margin: 6px 0 3px;
-    }
-    .boss-col > .boss-section-title:first-of-type { margin-top: 0; }
-    .boss-entry-line  { display: flex; align-items: baseline; gap: 6px; font-size: 12px; }
-    .boss-divider { border-top: 1px solid #21262d; margin: 6px 0; }
-    .boss-entry { font-size: 11px; color: #8b949e; margin-bottom: 3px; }
-    .boss-ev    { font-size: 11px; color: #8b949e; margin-bottom: 5px; }
-    .boss-drop  { display: flex; align-items: baseline; gap: 4px; font-size: 12px; margin-bottom: 2px; }
-    .boss-drop:last-child { margin-bottom: 0; }
-    .boss-rate  { font-size: 10px; color: #3fb950; min-width: 36px; text-align: right; flex-shrink: 0; }
-    .boss-rate.unknown { color: #8b949e; }
-    .boss-rate.extra   { color: #58a6ff; }
-    .boss-item-name  { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .boss-item-extra { color: #8b949e; }
-    .boss-item-price { font-size: 12px; color: #e6b450; font-weight: 600; white-space: nowrap; }
-
-    ::-webkit-scrollbar { width: 5px; }
+    ::-webkit-scrollbar { width: 6px; }
     ::-webkit-scrollbar-track { background: transparent; }
-    ::-webkit-scrollbar-thumb { background: #30363d; border-radius: 3px; }
+    ::-webkit-scrollbar-thumb { background: var(--gc-line); border-radius: 3px; }
   `;
 
   // ─── UI Builder ───────────────────────────────────────────────────────────
@@ -303,159 +415,360 @@
     el.replaceChildren(...Array.from(doc.body.childNodes).map(n => document.adoptNode(n)));
   }
 
-  function renderFJewels(shadow, data) {
-    if (!data.flame.all && !data.flesh.all) {
-      renderIntoBody(shadow, `<div class="empty">No Forbidden Jewel data found.<br><small style="opacity:.6">flame.all=${data.flame.all} flesh.all=${data.flesh.all}</small></div>`, '');
-      return;
-    }
-    function fmtD(d) { return d.toFixed(2) + '\u00a0D'; }
-    const legend = `<div class="harvest-legend">
-      <p>Prices per passive variant from poe.ninja, expressed in divines (D).</p>
-      <p><strong>All</strong> — every variant including hidden ascendancies (${HIDDEN_ASCENDANCIES.size} passives unavailable in-game).</p>
-      <p><strong>No hidden</strong> — excludes them for a realistic market average.</p>
-      <p><strong>avg</strong> = arithmetic mean &nbsp;&middot;&nbsp; <strong>&sigma;</strong> = standard deviation (spread) &nbsp;&middot;&nbsp; <strong>min / max</strong> = cheapest / most expensive variant.</p>
-    </div>`;
-    const tcss = 'style="border-collapse:collapse;width:100%;font-size:12px"';
-    const thcss = 'style="text-align:right;color:#8b949e;font-weight:normal;padding:2px 8px 4px 0"';
-    const tdcss = 'style="text-align:right;color:#c9d1d9;padding:2px 8px 2px 0"';
-    const td1css = 'style="color:#8b949e;padding:2px 8px 2px 0;white-space:nowrap"';
-    function row(label, s) {
-      return `<tr><td ${td1css}>${escHtml(label)}</td>`
-        + `<td ${tdcss}>${fmtD(s.avg)}</td>`
-        + `<td ${tdcss}>${fmtD(s.sigma)}</td>`
-        + `<td ${tdcss}>${fmtD(s.min)}</td>`
-        + `<td ${tdcss}>${fmtD(s.max)}</td></tr>`;
-    }
-    function card(label, both, accent) {
-      const s = both.all;
-      const sv = both.visible;
-      if (!s) return '';
-      return `<div class="ccard ccard-full" style="--accent:${accent};--bg:rgba(88,166,255,.05);--border:${accent}55">
-        <div class="ccard-hdr">
-          <span class="cbadge" style="background:${accent};color:#0d1117">${escHtml(label)}</span>
-          <span class="pool-ev">avg: <strong>${fmtD(s.avg)}</strong></span>
-        </div>
-        <div class="col" style="padding:8px 10px">
-          <table ${tcss}>
-            <thead><tr>
-              <th ${thcss}></th>
-              <th ${thcss}>avg</th>
-              <th ${thcss}>&sigma;</th>
-              <th ${thcss}>min</th>
-              <th ${thcss}>max</th>
-            </tr></thead>
-            <tbody>
-              ${row('All (' + s.count + ')', s)}
-              ${sv ? row('No hidden (' + sv.count + ')', sv) : ''}
-            </tbody>
-          </table>
-        </div>
-      </div>`;
-    }
-    const html = legend + card('Forbidden Flame', data.flame, '#e05050') + card('Forbidden Flesh', data.flesh, '#4caf50');
-    renderIntoBody(shadow, html, 'Forbidden Jewels — avg price in divines');
+  function icon(url) {
+    return url ? `<img class="gi" src="${escHtml(url)}" alt="">` : '<span class="gi"></span>';
   }
 
-  function renderBosses(shadow, bossResults) {
-    const legend = '<div class="harvest-legend">'
-      + '<p>Expected value per boss fight using baked-in drop rates from poewiki and live poe.ninja prices.</p>'
-      + '<p><strong>Drop EV</strong> = \u03a3(rate \u00d7 price) for the guaranteed unique pool.'
-      + ' <strong>Net EV</strong> = Drop EV \u2212 entry fragment cost.</p>'
-      + '<p>Items marked <strong style="color:#58a6ff">\u2020</strong> are independent additional drops'
-      + ' (reliquary keys etc.) \u2014 their rate does not reduce the main unique drop chance.</p>'
-      + '<p>Items with <span style="color:#8b949e">? rate</span> are shown but excluded from EV (rate unknown).</p>'
+  function colourStyle(c) {
+    const m = COLOR_META[c] || COLOR_META.u;
+    return `style="--c:var(${m.token})"`;
+  }
+
+  // Name cell: a link to the trade search (or the poe.ninja page) when we can
+  // build one, plain text otherwise.
+  function nameCell(text, g, ctx, extraTitle) {
+    const href = (ctx && (tradeUrl(ctx.leagueName, g.tradeFilter) || ninjaGemUrl(ctx.slug, g.detailsId))) || null;
+    if (!href) return `<span class="gn">${escHtml(text)}</span>`;
+    const where = href.startsWith('https://www.pathofexile.com/') ? 'trade site' : 'poe.ninja';
+    const title = (extraTitle ? extraTitle + '\n' : '') + `Open on the ${where}`;
+    return `<a class="gn" href="${escHtml(href)}" target="_blank" rel="noopener noreferrer" title="${escHtml(title)}">${escHtml(text)}</a>`;
+  }
+
+  function forSale(g) {
+    const n = g.listingCount ?? g.count;
+    return n != null ? `${n} for sale` : '';
+  }
+  function lowLabel(g) {
+    const n = g.listingCount ?? g.count;
+    return n > 0 ? `only ${n} for sale` : 'hardly any for sale';
+  }
+
+  // ─── Gems tab ─────────────────────────────────────────────────────────────
+  function renderGemsHtml(results, ui) {
+    const stats = ['r', 'g', 'b'].map(c => results.colorStats[c]).filter(Boolean);
+    const ranked = [...stats].sort((a, b) => b.poolEv - a.poolEv);
+    const best = ranked[0];
+    if (!best || !(best.poolEv > 0)) {
+      return '<div class="empty">No prices for this league yet.</div>';
+    }
+    const selKey = ui.selected && results.colorStats[ui.selected] ? ui.selected : best.color;
+    const sel = results.colorStats[selKey];
+    const bm = COLOR_META[best.color];
+    const lqText = `Level ${ui.lq.level}, ${ui.lq.quality}% quality`;
+
+    let html = '<div class="sec verdict full">'
+      + '<div class="vline"><span class="vlabel">Best colour to roll</span>'
+      + `<span class="vval"><span class="dot lg" ${colourStyle(best.color)}></span>${bm.label} <span class="sep">\u2014</span> avg. value <span class="num hl">${fmtC(best.poolEv)}</span></span></div>`
+      + `<div class="sub">Put in a normal gem, pick 1 of 3 different transfigured gems \u00b7 ${lqText}</div>`;
+    if (ui.gcp && ui.gcp.price > 0) {
+      html += `<div class="sub">20% quality costs about ${fmtC(ui.gcp.price * 20)} (20 \u00d7 Gemcutter\u2019s Prism)</div>`;
+    }
+    html += '</div>';
+
+    // Colour comparison
+    const max = Math.max(...stats.map(s => s.poolEv), 0) || 1;
+    html += '<div class="sec full" role="group" aria-label="Colour roll by colour">'
+      + ranked.map(s => {
+        const m = COLOR_META[s.color];
+        const isSel = s.color === selKey;
+        const n1 = oneIn(s.hitProb);
+        const tip = `Put in any ${m.noun} gem. The Font shows 3 random ${m.noun} transfigured gems and you keep one.\n`
+          + 'Avg. value: what the best of your 3 offers sells for, on average (traders call this EV).'
+          + (n1 ? `\nEach gem shows up in about 1 of ${n1} rolls (${pct(s.hitProb)}).` : '')
+          + (isSel ? '' : '\nClick to see its top prizes.');
+        const w = Math.max(2, Math.min(100, s.poolEv / max * 100)).toFixed(1);
+        return `<button type="button" class="crow${isSel ? ' sel' : ''}" data-color="${s.color}" aria-pressed="${isSel}" title="${escHtml(tip)}" ${colourStyle(s.color)}>`
+          + '<span class="dot"></span>'
+          + `<span class="cname">${m.label}</span>`
+          + `<span class="cn">${s.poolSize} gems</span>`
+          + `<span class="bar"><i style="width:${w}%"></i></span>`
+          + `<span class="cval num${s === best ? ' hl' : ''}">${fmtC(s.poolEv)}</span>`
+          + '</button>';
+      }).join('')
       + '</div>';
 
-    function entryColHtml(result) {
-      if (!result) return '<div class="boss-col"></div>';
+    // Top prizes of the selected colour
+    const sm = COLOR_META[selKey];
+    const n1 = oneIn(sel.hitProb);
+    html += '<div class="sec half">'
+      + `<div class="shd"><span>Top prizes \u2014 ${sm.label}</span>`
+      + (n1 ? `<span class="sub" title="Chance that a given gem is one of your 3 offers: ${pct(sel.hitProb)}">each in ~1 of ${n1} rolls</span>` : '')
+      + '</div>';
+    if (sel.bingo.length) {
+      html += sel.bingo.map(g => {
+        const low = g.lowLiquidity === true;
+        const tip = low ? `${g.name} \u00b7 ${lowLabel(g)} \u2014 price may be off` : `${g.name}${forSale(g) ? ' \u00b7 ' + forSale(g) : ''}`;
+        return `<div class="grow${low ? ' dim' : ''}">`
+          + icon(g.icon)
+          + nameCell(g.name, g, ui.ctx, tip)
+          + (low ? `<span class="liq" title="Few listings \u2014 the price may be off">${escHtml(lowLabel(g))}</span>` : '')
+          + `<span class="tr" title="Price change over 7 days">${fmtTrend(g.trend)}</span>`
+          + `<span class="gp num">${fmtC(g.sellPrice)}</span>`
+          + '</div>';
+      }).join('');
+    } else {
+      html += '<div class="empty">No prices yet</div>';
+    }
+    html += '</div>';
+
+    // Specific roll
+    html += renderSpecificHtml(results.gemPicks, ui);
+    return html;
+  }
+
+  function renderSpecificHtml(gemPicks, ui) {
+    if (!gemPicks || !gemPicks.length) return '';
+    const rows = gemPicks.slice(0, ui.topN).map(entry => {
+      const cm = COLOR_META[entry.color] || COLOR_META.u;
+      // Since 3.28 you choose the version: highlight the best, dim the rest.
+      const hasBestFlag = entry.variants.some(v => typeof v.best === 'boolean');
+      const fallbackBest = entry.variants.reduce((b, v) => (!b || (v.sellPrice || 0) > (b.sellPrice || 0)) ? v : b, null);
+      const isBest = v => hasBestFlag ? v.best === true : v === fallbackBest;
+      const bestV = entry.variants.find(isBest) || null;
+      const versions = entry.variants.map(v => {
+        const b = isBest(v);
+        const low = v.lowLiquidity === true;
+        const parts = [v.name];
+        if (v.sellPrice > 0) parts.push(low ? `${lowLabel(v)} \u2014 price may be off` : forSale(v));
+        if (b) parts.push('pick this one');
+        const short = v.name.startsWith(entry.baseName + ' of ') ? v.name.slice(entry.baseName.length + 1) : v.name;
+        return `<div class="vrow${b ? ' best' : ''}">`
+          + nameCell(short, v, ui.ctx, parts.filter(Boolean).join(' \u00b7 '))
+          + (low && v.sellPrice > 0 ? `<span class="liq">${escHtml(lowLabel(v))}</span>` : '')
+          + `<span class="vp num">${v.sellPrice > 0 ? fmtC(v.sellPrice) : 'no price'}</span>`
+          + '</div>';
+      }).join('');
+      const n = entry.variantCount;
+      const rowTip = bestV
+        ? `Pick ${bestV.name} \u2014 sells for ${fmtC(bestV.sellPrice)} (best of ${n} version${n === 1 ? '' : 's'})`
+        : 'No prices yet';
+      return `<div class="pick" ${colourStyle(entry.color)}>`
+        + `<div class="grow" title="${escHtml(rowTip)}">`
+        + `<span class="dot" title="${cm.label} gem"></span>`
+        + icon(entry.variants[0] && entry.variants[0].icon)
+        + `<span class="gn">${escHtml(entry.baseName)}</span>`
+        + `<span class="tag">${n} version${n === 1 ? '' : 's'}</span>`
+        + `<span class="gp num">${entry.ev > 0 ? fmtC(entry.ev) : '\u2014'}</span>`
+        + '</div>'
+        + `<div class="vers">${versions}</div>`
+        + '</div>';
+    }).join('');
+    return '<div class="sec half">'
+      + '<div class="shd"><span>Best gems to transfigure</span><span class="sub">Specific roll</span></div>'
+      + '<div class="sub" style="margin:-2px 0 6px">You choose the version, so each gem is worth its priciest one (\u2605).</div>'
+      + rows
+      + '</div>';
+  }
+
+  // ─── Harvest tabs ─────────────────────────────────────────────────────────
+  const HARVEST_COPY = {
+    catalysts:  { name: 'Catalysts',     noun: 'catalyst' },
+    essences:   { name: 'Essences',      noun: 'essence of the same tier' },
+    delirium:   { name: 'Delirium Orbs', noun: 'Delirium Orb' },
+    astrolabes: { name: 'Astrolabes',    noun: 'astrolabe' },
+  };
+
+  // Uses the loader's per-item `swap` flag (a swap always returns a different
+  // type, so its value differs per item); falls back to the legacy
+  // single-threshold rule when the flag is absent.
+  function itemSwaps(item, craftThresh) {
+    if (typeof item.swap === 'boolean') return item.swap;
+    return craftThresh >= 0 && item.price <= craftThresh;
+  }
+
+  function harvestLowLabel(item, isExchange) {
+    if (isExchange === false) return lowLabel(item);
+    return 'no recent trades';
+  }
+
+  // One Harvest result (catalysts, one essence tier, …) → verdict + list.
+  function harvestBlockHtml(res, opt) {
+    const items = res.items || [];
+    const swaps = items.filter(i => itemSwaps(i, res.craftThresh));
+    const anySwap = (res.anySwap ?? swaps.length > 0) && swaps.length > 0;
+    const lfName = shortLifeforce(res.lfName || 'Primal Crystallised Lifeforce');
+    const lfCount = res.lfCount || 30;
+
+    let html = '<div class="sec verdict full">';
+    if (opt.title) html += `<div class="kicker">${escHtml(opt.title)}</div>`;
+    if (anySwap) {
+      const withGain = swaps.filter(i => typeof i.swapGain === 'number');
+      const best = withGain.length
+        ? withGain.reduce((b, i) => (i.swapGain > b.swapGain ? i : b))
+        : swaps.reduce((b, i) => (i.price < b.price ? i : b));
+      html += `<div class="vtitle">Swap ${swaps.length} of ${items.length} <span class="sep">\u2014</span> best: ${escHtml(best.name)}`
+        + (typeof best.swapGain === 'number' ? ` <span class="num pos">${fmtSigned(best.swapGain)}</span>` : '')
+        + '</div>';
+    } else {
+      html += '<div class="vtitle">Not worth swapping anything right now</div>'
+        + '<div class="sub">Keep everything \u2014 every swap loses value on average.</div>';
+    }
+    const cost = res.lfPrice > 0
+      ? `${lfCount} ${lfName} \u2248 ${fmtC(res.craftCost)}`
+      : `${lfCount} ${lfName} (no price yet)`;
+    html += `<div class="sub" title="${escHtml(lfName + ': ' + (res.lfPrice > 0 ? fmtC(res.lfPrice) + ' each' : 'no price yet'))}">`
+      + `Each swap costs ${escHtml(cost)} and gives you a different random ${escHtml(opt.noun)}.</div>`;
+
+    const notes = [];
+    if (opt.weightsNote) notes.push(opt.weightsNote);
+    if (res.isExchange === false) notes.push('Currency Exchange prices are unavailable \u2014 using player listings instead.');
+    if ((res.unweighted || []).length) notes.push('Left out, no swap data yet: ' + res.unweighted.join(', '));
+    if ((res.missingWeighted || []).length) notes.push('No price this league: ' + res.missingWeighted.join(', '));
+    html += notes.map(n => `<div class="note">${escHtml(n)}</div>`).join('');
+    html += '</div>';
+
+    // Swaps first (best gain first), then keeps (priciest first).
+    const order = [...items].sort((a, b) => {
+      const sa = itemSwaps(a, res.craftThresh), sb = itemSwaps(b, res.craftThresh);
+      if (sa !== sb) return sa ? -1 : 1;
+      if (sa) return (b.swapGain ?? 0) - (a.swapGain ?? 0);
+      return b.price - a.price;
+    });
+    const showProb = !!opt.showProb;
+    html += '<div class="sec full">'
+      + `<div class="shd"><span>${items.length} possible result${items.length === 1 ? '' : 's'}</span>`
+      + `<span class="sub" title="What a random result is worth on average">avg. value ${fmtC(res.poolEv)}</span></div>`
+      + '<div class="hrow hhd" aria-hidden="true"><span class="ind"></span><span class="gi"></span><span class="gn"></span>'
+      + (showProb ? '<span class="ch">Chance</span>' : '')
+      + '<span class="gain">Profit</span><span class="gp">Price</span></div>';
+    for (const item of order) {
+      const swap = itemSwaps(item, res.craftThresh);
+      const g = item.swapGain;
+      let tip;
+      if (swap) tip = typeof g === 'number' ? `Swap it: ${fmtSigned(g)} on average, after lifeforce.` : 'Swap it.';
+      else tip = typeof g === 'number' && g < 0 ? `Keep it: swapping loses ${fmtC(-g)} on average.` : 'Keep it.';
+      const low = item.lowLiquidity === true;
+      html += `<div class="hrow${low ? ' dim' : ''}" title="${escHtml(item.name + '\n' + tip)}">`
+        + (swap ? '<span class="ind swap">\u21C4 Swap</span>' : '<span class="ind keep">\u2713 Keep</span>')
+        + icon(item.icon)
+        + `<span class="gn">${escHtml(item.name)}</span>`
+        + (low ? `<span class="liq" title="Few trades \u2014 the price may be off">${escHtml(harvestLowLabel(item, res.isExchange))}</span>` : '')
+        + (showProb ? `<span class="ch num" title="Chance to get this from a swap">${typeof item.prob === 'number' ? pct(item.prob) : '\u2014'}</span>` : '')
+        + `<span class="gain num${swap ? ' pos' : ''}">${swap && typeof g === 'number' ? fmtSigned(g) : ''}</span>`
+        + `<span class="gp num">${fmtC(item.price)}</span>`
+        + '</div>';
+    }
+    html += '</div>';
+    return html;
+  }
+
+  // ─── Forbidden tab ────────────────────────────────────────────────────────
+  function renderFJewelsHtml(data) {
+    if (!data || (!data.flame.all && !data.flesh.all)) {
+      return '<div class="empty">No Forbidden Jewel prices for this league yet.</div>';
+    }
+    const hidden = HIDDEN_ASCENDANCIES.size;
+    function countNote(s) {
+      return s.priced != null && s.total != null && s.priced < s.total ? ` <span class="sub">${s.priced} of ${s.total} priced</span>` : '';
+    }
+    function row(label, title, s) {
+      return `<tr><td${title ? ` title="${escHtml(title)}"` : ''}>${title ? `<span class="help" title="${escHtml(title)}">${label}</span>` : label}${countNote(s)}</td>`
+        + `<td>${fmtD(s.avg)}</td><td>${fmtD(s.sigma)}</td><td>${fmtD(s.min)}</td><td>${fmtD(s.max)}</td></tr>`;
+    }
+    function block(label, both) {
+      const s = both.all, sv = both.visible;
+      if (!s) return '';
+      return '<div class="sec half">'
+        + `<div class="vline"><span class="vtitle">${escHtml(label)}</span>`
+        + `<span class="vval"><span class="sep">Average</span> <span class="num hl">${fmtD(s.avg)}</span></span></div>`
+        + '<table class="tbl"><thead><tr><th></th><th>Average</th>'
+        + '<th><span class="help" title="How far prices usually sit from the average. A big spread means a few very expensive passives pull the average up.">Spread</span></th>'
+        + '<th>Cheapest</th><th>Priciest</th></tr></thead><tbody>'
+        + row('All passives', '', s)
+        + (sv ? row('Obtainable only', `Leaves out ${hidden} passives you can\u2019t get in game.`, sv) : '')
+        + '</tbody></table></div>';
+    }
+    return '<div class="sec full"><div class="sub">What a Forbidden Flame or Flesh sells for, averaged over every passive it can roll. Prices in divines.</div></div>'
+      + block('Forbidden Flame', data.flame) + block('Forbidden Flesh', data.flesh);
+  }
+
+  // ─── Bosses tab ───────────────────────────────────────────────────────────
+  function renderBossesHtml(bossResults) {
+    function signed(v) {
+      return `<span class="num ${v > 0 ? 'pos' : v < 0 ? 'neg' : ''}">${fmtSigned(v)}</span>`;
+    }
+    function entryHtml(result) {
+      if (!result) return '<div class="bcol"></div>';
       const { entryItems, entryCost } = result;
-      if (!entryItems.length) return '<div class="boss-col"><span style="color:#8b949e;font-size:11px">\u2014 free</span></div>';
-      // Single line: "×4 Cosmic Fragment — 600c"
-      // Multi-item: "×1 each · 4 frags — 200c" with tooltip listing names
+      if (!entryItems.length) return '<div class="bcol"><div class="drow"><span class="dn">Free</span></div></div>';
       let label, title = '';
       if (entryItems.length === 1) {
         const e = entryItems[0];
-        label = `\u00d7${e.qty}\u00a0${escHtml(e.name)}`;
+        label = `${e.qty}\u00a0\u00d7 ${escHtml(e.name)}`;
       } else {
         const totalQty = entryItems.reduce((s, e) => s + e.qty, 0);
-        label = `\u00d7${totalQty}\u00a0frags`;
-        title = entryItems.map(e => `\u00d7${e.qty} ${e.name}`).join(', ');
+        label = `${totalQty} fragments`;
+        title = entryItems.map(e => `${e.qty} \u00d7 ${e.name}`).join('\n');
       }
-      const costStr = entryCost > 0 ? fmtC(entryCost) : '\u2014';
-      return `<div class="boss-col"><div class="boss-entry-line"${title ? ` title="${title}"` : ''}>`
-        + `<span class="boss-item-name">${label}</span>`
-        + `<span class="boss-item-price">${costStr}</span>`
+      const unpriced = entryItems.some(e => e.counted === false);
+      return `<div class="bcol"><div class="drow${unpriced ? ' dim' : ''}"${title ? ` title="${escHtml(title)}"` : ''}>`
+        + `<span class="dn"${title ? '' : ` title="${escHtml(entryItems[0].name)}"`}>${label}</span>`
+        + `<span class="dp num">${entryCost > 0 ? fmtC(entryCost) : 'no price'}</span>`
         + '</div></div>';
     }
-
-    function dropsColHtml(result) {
-      if (!result) return '<div class="boss-col"><span style="color:#8b949e;font-size:11px">No data</span></div>';
-      const { drops, extraDrops, dropEv, netEv } = result;
-      const evColor = netEv > 0 ? '#3fb950' : '#f85149';
-      const evLine = `<div class="boss-ev">EV: <strong style="color:#e6b450">${fmtC(dropEv)}</strong>`
-        + ` \u00b7 Net: <strong style="color:${evColor}">${fmtC(netEv)}</strong></div>`;
-      const mainRows = drops.map(d =>
-        '<div class="boss-drop">'
-        + `<span class="boss-rate${d.rate == null ? ' unknown' : ''}">${d.rate != null ? pct(d.rate) : '?'}</span>`
-        + `<span class="boss-item-name">${escHtml(d.name)}</span>`
-        + `<span class="boss-item-price">${d.price > 0 ? fmtC(d.price) : '\u2014'}</span>`
-        + '</div>'
-      ).join('');
-      const extraRows = extraDrops.map(d =>
-        '<div class="boss-drop">'
-        + `<span class="boss-rate extra">${d.rate != null ? pct(d.rate) : '?'}</span>`
-        + `<span class="boss-item-name boss-item-extra">${escHtml(d.name)} <span style="color:#58a6ff">\u2020</span></span>`
-        + `<span class="boss-item-price">${d.price > 0 ? fmtC(d.price) : '\u2014'}</span>`
-        + '</div>'
-      ).join('');
-      return '<div class="boss-col">' + evLine + mainRows + extraRows + '</div>';
+    function dropAttrs(d, extraTitle) {
+      if (d.counted === false) {
+        const why = d.rate == null ? 'Left out of the average \u2014 drop rate unknown.' : 'Left out of the average \u2014 no price on poe.ninja.';
+        return `class="drow dim" title="${escHtml(d.name + '\n' + why)}"`;
+      }
+      return `class="drow"${extraTitle ? ` title="${escHtml(d.name + '\n' + extraTitle)}"` : ''}`;
     }
+    function dropRow(d, extraTitle) {
+      return `<div ${dropAttrs(d, extraTitle)}>`
+        + (d.rate != null ? `<span class="rate num">${pct(d.rate)}</span>` : '<span class="rate" title="Drop rate unknown">?</span>')
+        + `<span class="dn" title="${escHtml(d.name)}">${escHtml(d.name)}</span>`
+        + `<span class="dp num">${d.price > 0 ? fmtC(d.price) : 'no price'}</span>`
+        + '</div>';
+    }
+    function leftOut(result) {
+      const list = result && result.uncounted;
+      if (!list || !list.length) return '';
+      const parts = list.map(u => u.reason === 'entry-no-price'
+        ? `entry ${u.name} (no price)`
+        : u.name + (u.reason === 'no-rate' ? ' (drop rate unknown)' : ' (no price)'));
+      return `<div class="note">Left out: ${escHtml(parts.join(', '))}</div>`;
+    }
+    function dropsHtml(result) {
+      if (!result) return '<div class="bcol"><div class="sub">No prices yet</div></div>';
+      return '<div class="bcol">'
+        + `<div class="bsum">Avg. value <b class="num">${fmtC(result.dropEv)}</b> \u00b7 Profit ${signed(result.netEv)}</div>`
+        + result.drops.map(d => dropRow(d)).join('')
+        + (result.extraDrops || []).map(d => dropRow(d, 'Bonus drop \u2014 rolled separately from the unique.')).join('')
+        + leftOut(result)
+        + '</div>';
+    }
+    const best = r => Math.max(r.normal ? r.normal.netEv : -Infinity, r.uber ? r.uber.netEv : -Infinity);
+    const sorted = [...bossResults].sort((a, b) => best(b) - best(a));
 
-    const cards = bossResults.map(({ boss, normal, uber }) => {
-      const normalLabel = boss.normalLabel || 'Normal';
-      const uberLabel   = boss.uberLabel   || 'Uber';
-
+    const secs = sorted.map(({ boss, normal, uber }) => {
       const hasEntry = (normal && normal.entryItems.length) || (uber && uber.entryItems.length);
-
-      const colHeaders = '<div class="boss-cols-wrap" style="margin-bottom:5px">'
-        + `<div class="boss-col"><div class="boss-col-title">${escHtml(normalLabel)}</div></div>`
-        + `<div class="boss-col"><div class="boss-col-title">${escHtml(uberLabel)}</div></div>`
-        + '</div>';
-
-      const entrySection = hasEntry
-        ? '<div class="boss-section-title">Entry</div>'
-          + '<div class="boss-cols-wrap">' + entryColHtml(normal) + entryColHtml(uber) + '</div>'
-          + '<div class="boss-divider"></div>'
-        : '';
-
-      const dropsSection = '<div class="boss-section-title">Drops</div>'
-        + '<div class="boss-cols-wrap">' + dropsColHtml(normal) + dropsColHtml(uber) + '</div>';
-
-      // Additional drops are shared between Normal and Uber
+      const verdict = [normal ? `Normal ${signed(normal.netEv)}` : '', uber ? `Uber ${signed(uber.netEv)}` : '']
+        .filter(Boolean).join(' \u00b7 ');
       const addDrops = (normal || uber)?.additionalDrops || [];
-      const additionalSection = addDrops.length
-        ? '<div class="boss-divider"></div>'
-          + '<div class="boss-section-title">Additional drops <span style="font-weight:normal;text-transform:none;letter-spacing:0;color:#8b949e;font-size:10px">both versions</span></div>'
-          + addDrops.map(d =>
-              '<div class="boss-drop">'
-              + `<span class="boss-rate extra">${d.rate != null ? pct(d.rate) : '?'}</span>`
-              + `<span class="boss-item-name">${escHtml(d.name)}</span>`
-              + `<span class="boss-item-price">${d.price > 0 ? fmtC(d.price) : '\u2014'}</span>`
-              + '</div>'
-            ).join('')
-        : '';
-
-      return '<div class="ccard ccard-full" style="--accent:#e6b450;--bg:rgba(230,180,80,.06);--border:rgba(230,180,80,.25)">'
-        + '<div class="ccard-hdr">'
-        + '<span class="chevron">&#x25BE;</span>'
-        + `<span class="cbadge" style="background:#e6b450;color:#0d1117">${escHtml(boss.label)}</span>`
-        + '</div>'
-        + '<div class="col">' + colHeaders + entrySection + dropsSection + additionalSection + '</div>'
-        + '</div>';
+      return '<div class="sec half">'
+        + '<button type="button" class="bhd" aria-expanded="true">'
+        + '<span class="chev" aria-hidden="true">\u25BE</span>'
+        + `<span class="bname">${escHtml(boss.label)}</span>`
+        + `<span class="bverdict">${verdict} <span class="sep">per kill</span></span>`
+        + '</button>'
+        + '<div class="bbody">'
+        + '<div class="bcols"><div class="bcol-title">Normal</div><div class="bcol-title">Uber</div></div>'
+        + (hasEntry ? '<div class="blabel">Entry cost</div><div class="bcols">' + entryHtml(normal) + entryHtml(uber) + '</div>' : '')
+        + '<div class="blabel">Unique drop \u00b7 one per kill</div>'
+        + '<div class="bcols">' + dropsHtml(normal) + dropsHtml(uber) + '</div>'
+        + (addDrops.length
+          ? '<div class="blabel">Bonus drops <span class="sub">normal and uber</span></div>'
+            + addDrops.map(d => dropRow(d, 'Bonus drop \u2014 rolled separately from the unique.')).join('')
+          : '')
+        + '</div></div>';
     }).join('');
 
-    renderIntoBody(shadow, legend + cards, 'Boss EV \u2014 drop rates from poewiki \u00b7 live poe.ninja prices');
+    return '<div class="sec full"><div class="sub">What one kill pays on average, and what\u2019s left after the entry cost.</div></div>' + secs;
   }
+
+  // ─── Panel ────────────────────────────────────────────────────────────────
+  const TAB_ORDER = ['gems', 'catalysts', 'essences', 'delirium', 'astrolabes', 'fjewels', 'bosses'];
+  const STATUS_TITLE = 'Live prices from poe.ninja. Kept for 10 minutes, or press Refresh for the latest.';
 
   function buildPanel(league) {
     const host = document.createElement('div');
@@ -472,46 +785,57 @@
 
     // Static panel structure — no dynamic expressions in this string
     const tpl = document.createElement('template');
-    tpl.innerHTML = '<div id="panel">'
+    tpl.innerHTML = '<div id="panel" tabindex="-1" data-theme="exalted">'
       + '<div id="hdr">'
-      +   '<span id="title">&#x2697; GemCheck</span>'
+      +   '<svg id="logo" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><defs><linearGradient id="gc-logo" x1="0" y1="0" x2="1" y2="1">'
+      +     '<stop offset="0" stop-color="var(--gc-accent)"/><stop offset="1" stop-color="color-mix(in srgb, var(--gc-accent) 55%, var(--gc-page))"/></linearGradient></defs>'
+      +     '<path d="M7 3h10l4 6-9 12L3 9z" fill="url(#gc-logo)"/>'
+      +     '<path d="M3 9h18M7 3l5 18M17 3l-5 18" stroke="var(--gc-page)" stroke-opacity=".4" stroke-width="1" fill="none"/></svg>'
+      +   '<span id="title">GemCheck</span>'
       +   '<span id="league-badge"></span>'
-      +   '<button class="hbtn" id="btn-refresh">&#x21BB; Refresh</button>'
-      +   '<button class="hbtn" id="btn-min">&#x2014;</button>'
-      +   '<button class="hbtn red" id="btn-close">&#x2715;</button>'
+      +   '<span class="sp"></span>'
+      +   '<button type="button" class="ib" id="btn-theme" aria-pressed="false">'
+      +     '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 2.5a5.5 5.5 0 0 1 0 11z" fill="currentColor"/></svg>'
+      +   '</button>'
+      +   '<button type="button" class="ib" id="btn-refresh" title="Get the latest prices (R)">'
+      +     '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9"/><path d="M13.5 2.5v3h-3"/></svg>'
+      +     '<span>Refresh</span></button>'
+      +   '<button type="button" class="ib" id="btn-min" title="Minimise (Esc)" aria-label="Minimise">'
+      +     '<svg id="ico-min" width="14" height="14" viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 8h8"/></svg>'
+      +     '<svg id="ico-max" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" style="display:none"><rect x="3.5" y="3.5" width="9" height="9" rx="1.5"/></svg>'
+      +   '</button>'
+      +   '<button type="button" class="ib" id="btn-close" title="Close until you reload the page" aria-label="Close">'
+      +     '<svg width="14" height="14" viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>'
+      +   '</button>'
       + '</div>'
-      + '<div id="tabs">'
-      +   '<div class="tab" data-tab="gems">&#x2697; Gems</div>'
-      +   '<div class="tab" data-tab="catalysts">Catalysts</div>'
-      +   '<div class="tab" data-tab="essences">Essences</div>'
-      +   '<div class="tab" data-tab="delirium">Deli Orbs</div>'
-      +   '<div class="tab" data-tab="astrolabes">Astrolabes</div>'
-      +   '<div class="tab" data-tab="fjewels">F. Jewels</div>'
-      +   '<div class="tab" data-tab="bosses">Bosses</div>'
+      + '<div id="tabs" role="tablist" aria-label="GemCheck sections">'
+      +   '<button type="button" class="tab" role="tab" aria-selected="false" data-tab="gems" title="Divine Font: which gems to transfigure">Gems</button>'
+      +   '<button type="button" class="tab" role="tab" aria-selected="false" data-tab="catalysts" title="Harvest swap: worth it or not">Catalysts</button>'
+      +   '<button type="button" class="tab" role="tab" aria-selected="false" data-tab="essences" title="Harvest swap: worth it or not">Essences</button>'
+      +   '<button type="button" class="tab" role="tab" aria-selected="false" data-tab="delirium" title="Harvest swap: worth it or not">Deli Orbs</button>'
+      +   '<button type="button" class="tab" role="tab" aria-selected="false" data-tab="astrolabes" title="Harvest swap: worth it or not">Astrolabes</button>'
+      +   '<button type="button" class="tab" role="tab" aria-selected="false" data-tab="fjewels" title="Forbidden Flame / Flesh: average price">Forbidden</button>'
+      +   '<button type="button" class="tab" role="tab" aria-selected="false" data-tab="bosses" title="Is the kill worth the entry cost?">Bosses</button>'
       + '</div>'
-      + '<div id="ctrl"><div class="cl">'
-      +   '<label for="top-n">Top</label>'
-      +   '<select id="top-n">'
-      +     '<option value="3">3</option>'
-      +     '<option value="5">5</option>'
-      +     '<option value="8" selected>8</option>'
-      +   '</select>'
-      +   '<span>gems per colour</span>'
+      + '<div id="ctrl">'
+      +   '<div class="ctl"><label for="top-n">Show top</label>'
+      +     '<select id="top-n">'
+      +       '<option value="3">3</option>'
+      +       '<option value="5">5</option>'
+      +       '<option value="8" selected>8</option>'
+      +     '</select></div>'
+      +   '<div class="ctl">'
+      +     '<select id="gem-lq" aria-label="Gem level and quality" title="Prices are for uncorrupted gems at this level and quality.">'
+      +       '<option value="1-0">Level 1, 0% quality</option>'
+      +       '<option value="1-20">Level 1, 20% quality</option>'
+      +       '<option value="20-0">Level 20, 0% quality</option>'
+      +       '<option value="20-20">Level 20, 20% quality</option>'
+      +     '</select></div>'
       + '</div>'
-      + '<div class="cl">'
-      +   '<select id="gem-lq">'
-      +     '<option value="1-0">lvl\u00a01 \u00b7 q\u00a00%</option>'
-      +     '<option value="1-20">lvl\u00a01 \u00b7 q\u00a020%</option>'
-      +     '<option value="20-0">lvl\u00a020 \u00b7 q\u00a00%</option>'
-      +     '<option value="20-20">lvl\u00a020 \u00b7 q\u00a020%</option>'
-      +   '</select>'
-      + '</div>'
-      + '<span id="font-badge" title="Prices for non-corrupted gems at the selected level and quality">&#x2697;</span>'
-      + '</div>'
-      + '<div id="status" class="load">Loading\u2026</div>'
-      + '<div id="body"></div>'
+      + '<div id="body" role="tabpanel"><div class="empty">Loading\u2026</div></div>'
       + '<div id="footer">'
-      +   '<a href="https://buymeacoffee.com/lebedevsd" target="_blank" rel="noopener">&#x2615; Buy me a coffee</a>'
+      +   '<span id="status" role="status">Loading\u2026</span>'
+      +   '<a id="coffee" href="https://buymeacoffee.com/lebedevsd" target="_blank" rel="noopener noreferrer">&#x2615; Buy me a coffee</a>'
       + '</div>'
       + '<div id="resize-handle"></div>'
       + '<div id="resize-handle-left"></div>'
@@ -524,206 +848,25 @@
     return { host, shadow };
   }
 
-  function escHtml(s) {
-    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  }
-
-  function icon(url) {
-    return url ? `<img class="gem-icon" src="${escHtml(url)}" alt="">` : '<span style="width:18px;flex-shrink:0"></span>';
-  }
-
-  function renderColorCard(stats, colorKey) {
-    const m = COLOR_META[colorKey];
-    if (!stats) return '';
-
-    const poolSize = stats.poolSize;
-    const poolEv   = stats.poolEv;
-
-    const hitChance = poolSize ? pct(1 - Math.pow((poolSize - 1) / poolSize, 3)) : '—';
-    const hitTitle  = poolSize
-      ? `Hit chance per gem: 1 - ((${poolSize}-1)/${poolSize})³ = ${hitChance}\n`
-      + `Pool: ${poolSize} gems total (all transfigured gems of this colour)\n`
-      + `3 draws: Divine Font shows 3 random gems from the pool — you pick the best one`
-      : '';
-    let bingoHtml = `<div class="col-title">🎯 Color Roll Bingo (pick best of 3)</div>`;
-    if (stats.bingo.length) {
-      bingoHtml += stats.bingo.map(g => `
-        <div class="gem-row" title="${g.count} listed">
-          ${icon(g.icon)}
-          <span class="gem-name">${escHtml(g.name)}</span>
-          <span class="gem-price">${fmtC(g.sellPrice)}</span>
-        </div>`).join('');
-    } else {
-      bingoHtml += `<div class="empty">No data</div>`;
-    }
-
-    return `
-      <div class="ccard" style="--accent:${m.accent};--bg:${m.bg};--border:${m.border}">
-        <div class="ccard-hdr">
-          <span class="chevron">&#x25BE;</span>
-          <span class="cbadge">${m.label}</span>
-          <span class="ccard-title" title="${escHtml(hitTitle)}">Transfigured Gems</span>
-          <span class="pool-ev">EV: <strong>${fmtC(poolEv)}</strong> · ${poolSize} gems · <strong>${hitChance}</strong> each</span>
-        </div>
-        <div class="col">${bingoHtml}</div>
-      </div>`;
-  }
-
-  function renderSpecificSection(gemPicks, topN) {
-    if (!gemPicks.length) return '';
-
-    const rows = gemPicks.slice(0, topN).map(entry => {
-      const cm = COLOR_META[entry.color];
-      const firstIcon = icon(entry.variants[0].icon);
-      const dot = `<span class="gem-dot" style="background:${cm.accent}" title="${cm.label}"></span>`;
-      const variantRows = entry.variants.map(v => `
-        <div class="v-row" title="${escHtml(v.name)} · ${v.count} listed">
-          <span class="v-name">${escHtml(v.name.replace(entry.baseName + ' of ', 'of '))}</span>
-          <span class="v-prob">${pct(v.prob)}</span>
-          <span class="v-price">${fmtC(v.sellPrice)}</span>
-        </div>`).join('');
-      return `
-        <div class="gem-row" title="EV: ${fmtC(entry.ev)} · ${entry.variantCount} variant(s)">
-          ${dot}${firstIcon}
-          <span class="gem-name">${escHtml(entry.baseName)}</span>
-          <span class="gem-tag">×${entry.variantCount}</span>
-          <span class="gem-price">${fmtC(entry.ev)}</span>
-        </div>
-        <div class="variants">${variantRows}</div>`;
-    }).join('');
-
-    return `
-      <div class="ccard ccard-full" style="--accent:#e6b450;--bg:rgba(230,180,80,.06);--border:rgba(230,180,80,.25)">
-        <div class="ccard-hdr">
-          <span class="chevron">&#x25BE;</span>
-          <span class="cbadge" style="background:#e6b450;color:#0d1117">Best</span>
-          <span class="ccard-title" style="color:#e6b450">Best Specific Gems (all colours · by best variant)</span>
-        </div>
-        <div class="col">${rows}</div>
-      </div>`;
-  }
-
-  function renderHarvestList(items, craftThresh, showProb = false) {
-    let html = '';
-    let shownBreak = false;
-    if (craftThresh < 0) {
-      html += `<div class="break-even-line" style="color:#e6b450">⚠ Swap is EV-negative — keep all (threshold: ${fmtC(craftThresh)})</div>`;
-      shownBreak = true;
-    }
-    for (const item of items) {
-      if (!shownBreak && item.price <= craftThresh) {
-        shownBreak = true;
-        html += `<div class="break-even-line"><span style="color:#3fb950">▲ keep above</span> · <span style="color:#f85149">▼ craft below</span> (${fmtC(craftThresh)})</div>`;
-      }
-      const keep = craftThresh >= 0 && item.price > craftThresh;
-      html += `<div class="h-row">
-        <span class="h-indicator" style="color:${keep ? '#3fb950' : '#f85149'}">${keep ? '▲' : '▼'}</span>
-        ${item.icon ? `<img class="gem-icon" src="${escHtml(item.icon)}" alt="">` : '<span style="width:18px;flex-shrink:0"></span>'}
-        <span class="gem-name">${escHtml(item.name)}</span>
-        ${showProb ? `<span class="gem-prob">${pct(item.prob)}</span>` : ''}
-        <span class="gem-price">${fmtC(item.price)}</span>
-      </div>`;
-    }
-    return html;
-  }
-
-  function harvestLegend(craftCost, craftThresh, lfPrice, lfCount = 30) {
-    const lfStr = lfPrice > 0 ? `${lfCount} LF (${fmtC(craftCost)})` : `${lfCount} LF`;
-    return `<div class="harvest-legend">`
-      + `<strong>How it works:</strong> spend ${escHtml(lfStr)} to swap an item for a random one from the pool (pool EV: shown in header).`
-      + ` <span style="color:#3fb950">&#x25B2; keep</span> if price &gt; ${fmtC(craftThresh)} &nbsp;`
-      + `<span style="color:#f85149">&#x25BC; craft</span> if price &lt; ${fmtC(craftThresh)}`
-      + `</div>`;
-  }
-
-  function renderHarvestSection(results, label) {
-    if (!results) return `<div class="empty">No ${label} data found for this league.</div>`;
-    const { items, poolEv, craftCost, craftThresh, netEv, lfPrice, lfName, poolSize, lfCount } = results;
-    const profitable = netEv > 0;
-    const evColor = profitable ? '#3fb950' : '#f85149';
-    return `
-      <div class="ccard ccard-full" style="--accent:#58a6ff;--bg:rgba(88,166,255,.08);--border:rgba(88,166,255,.3)">
-        <div class="ccard-hdr">
-          <span class="chevron">&#x25BE;</span>
-          <span class="cbadge" style="background:#58a6ff;color:#0d1117">${escHtml(label)}</span>
-          <span class="ccard-title" style="color:#58a6ff">Harvest Swap</span>
-          <span class="pool-ev">EV: <strong>${fmtC(poolEv)}</strong> · Net: <strong style="color:${evColor}">${fmtC(netEv)}</strong></span>
-        </div>
-        <div class="col">
-          ${harvestLegend(craftCost, craftThresh, lfPrice, lfCount)}
-          <div class="harvest-summary">
-            <div><strong>${poolSize} items</strong> in pool · ${escHtml(lfName)}: <strong>${fmtC(lfPrice)}</strong>/unit</div>
-            ${results.isExchange === false ? '<div style="color:#e6b450">⚠ Showing stash prices (exchange API unavailable)</div>' : ''}
-          </div>
-          ${renderHarvestList(items, craftThresh, results.showProb)}
-        </div>
-      </div>`;
-  }
-
-  function renderEssencesSection(tierResults) {
-    if (!tierResults || !tierResults.length) return '<div class="empty">No essence data found for this league.</div>';
-    return tierResults.map(({ tier, items, poolEv, craftCost, craftThresh, netEv, lfPrice, poolSize }) => {
-      const profitable = netEv > 0;
-      const evColor = profitable ? '#3fb950' : '#f85149';
-      return `
-        <div class="ccard ccard-full" style="--accent:#a855f7;--bg:rgba(168,85,247,.08);--border:rgba(168,85,247,.3)">
-          <div class="ccard-hdr">
-            <span class="chevron">&#x25BE;</span>
-            <span class="cbadge" style="background:#a855f7;color:#fff">${escHtml(tier)}</span>
-            <span class="ccard-title" style="color:#a855f7">Essences</span>
-            <span class="pool-ev">EV: <strong>${fmtC(poolEv)}</strong> · Net: <strong style="color:${evColor}">${fmtC(netEv)}</strong></span>
-          </div>
-          <div class="col">
-            ${harvestLegend(craftCost, craftThresh, lfPrice, 30)}
-            <div class="harvest-summary">
-              <div><strong>${poolSize} essences</strong> in pool · Primal LF: <strong>${fmtC(lfPrice)}</strong>/unit</div>
-            </div>
-            ${renderHarvestList(items, craftThresh)}
-          </div>
-        </div>`;
-    }).join('');
-  }
-
   function renderIntoBody(shadow, html, statusText) {
     const body = shadow.getElementById('body');
     const status = shadow.getElementById('status');
-    if (!html) html = '<div class="empty">No data found for this league.</div>';
+    if (!html) html = '<div class="empty">No prices for this league yet.</div>';
     setHTML(body, html);
-    body.querySelectorAll('.ccard-hdr').forEach(hdr => {
-      hdr.addEventListener('click', () => hdr.closest('.ccard').classList.toggle('collapsed'));
+    body.querySelectorAll('.bhd').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const sec = btn.closest('.sec');
+        const collapsed = sec.classList.toggle('collapsed');
+        btn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+      });
     });
     status.className = '';
-    setHTML(status, statusText);
-  }
-
-  function render(shadow, results, topN, gcp = {}) {
-    let html = '';
-    for (const c of ['r', 'g', 'b']) html += renderColorCard(results.colorStats[c], c);
-    html += renderSpecificSection(results.gemPicks, topN);
-    const gcpImg  = gcp.icon ? `<img src="${escHtml(gcp.icon)}" style="width:14px;height:14px;object-fit:contain;vertical-align:middle;margin-right:3px">` : '';
-    const gcpLine = gcp.price > 0
-      ? `<br>${gcpImg}Gemcutter\u2019s Prism: <strong>${fmtC(gcp.price)}</strong> \u00b7 \u00d720 = <strong>${fmtC(gcp.price * 20)}</strong>`
-      : '';
-    renderIntoBody(shadow, html, `${results.totalTransfig} transfigured gems (static) \u00b7 ${results.totalLines} API entries${gcpLine}`);
-  }
-
-  function renderHarvest(shadow, results, label) {
-    let statusText;
-    if (results && results.showProb) {
-      const poolLine = `${results.poolSize}\u00a0items in pool \u00b7 ${escHtml(results.lfName)}: ${fmtC(results.lfPrice)}/unit`;
-      statusText = `EV\u00a0=\u00a0\u03a3(drop\u00a0rate\u00a0\u00d7\u00a0price) \u00b7 probabilities from ~2000 swaps by lifewithoutpants_ (YT)<br><span style="opacity:.7">${poolLine}</span>`;
-    } else {
-      statusText = escHtml(label) + ' \u2014 Harvest swap EV';
-    }
-    renderIntoBody(shadow, renderHarvestSection(results, label), statusText);
-  }
-
-  function renderEssences(shadow, tierResults) {
-    renderIntoBody(shadow, renderEssencesSection(tierResults), 'Essences — Harvest swap EV');
+    status.textContent = statusText || '';
+    status.title = STATUS_TITLE;
   }
 
   // ─── Drag ─────────────────────────────────────────────────────────────────
-  function makeDraggable(host, hdr) {
+  function makeDraggable(host, hdr, onDone) {
     let ox = 0, oy = 0;
     hdr.addEventListener('mousedown', e => {
       if (e.target.closest('button')) return;
@@ -737,6 +880,7 @@
       const onUp = () => {
         document.removeEventListener('mousemove', onMove);
         document.removeEventListener('mouseup', onUp);
+        onDone();
       };
       document.addEventListener('mousemove', onMove);
       document.addEventListener('mouseup', onUp);
@@ -744,24 +888,34 @@
   }
 
   // ─── Resize ───────────────────────────────────────────────────────────────
-  function makeResizable(shadow) {
+  const MIN_W = 420;
+  // Keep the bottom edge (footer, resize handles) on screen.
+  function clampHeight(host, h) {
+    const top = Math.max(0, host.getBoundingClientRect().top);
+    return Math.max(200, Math.min(h, window.innerHeight - top - 8));
+  }
+  function makeResizable(shadow, onDone) {
     const host   = shadow.host;
     const panel  = shadow.getElementById('panel');
+
+    function track(onMove) {
+      const onUp = () => {
+        document.removeEventListener('mousemove', onMove);
+        document.removeEventListener('mouseup',  onUp);
+        onDone();
+      };
+      document.addEventListener('mousemove', onMove);
+      document.addEventListener('mouseup',  onUp);
+    }
 
     shadow.getElementById('resize-handle').addEventListener('mousedown', e => {
       e.preventDefault(); e.stopPropagation();
       const startX = e.clientX, startY = e.clientY;
       const startW = panel.offsetWidth, startH = panel.offsetHeight;
-      const onMove = ev => {
-        panel.style.width     = Math.max(420, startW + ev.clientX - startX) + 'px';
-        panel.style.maxHeight = Math.max(200, startH + ev.clientY - startY) + 'px';
-      };
-      const onUp = () => {
-        document.removeEventListener('mousemove', onMove);
-        document.removeEventListener('mouseup',  onUp);
-      };
-      document.addEventListener('mousemove', onMove);
-      document.addEventListener('mouseup',  onUp);
+      track(ev => {
+        panel.style.width     = Math.max(MIN_W, startW + ev.clientX - startX) + 'px';
+        panel.style.maxHeight = clampHeight(host, startH + ev.clientY - startY) + 'px';
+      });
     });
 
     shadow.getElementById('resize-handle-left').addEventListener('mousedown', e => {
@@ -769,156 +923,275 @@
       const startX = e.clientX, startY = e.clientY;
       const startW = panel.offsetWidth, startH = panel.offsetHeight;
       const startLeft = host.getBoundingClientRect().left;
-      const onMove = ev => {
-        const dx   = ev.clientX - startX;
-        const newW = Math.max(420, startW - dx);
+      track(ev => {
+        const newW = Math.max(MIN_W, startW - (ev.clientX - startX));
         panel.style.width     = newW + 'px';
-        panel.style.maxHeight = Math.max(200, startH + ev.clientY - startY) + 'px';
+        panel.style.maxHeight = clampHeight(host, startH + ev.clientY - startY) + 'px';
         host.style.right = 'auto';
         host.style.left  = (startLeft + startW - newW) + 'px';
-      };
-      const onUp = () => {
-        document.removeEventListener('mousemove', onMove);
-        document.removeEventListener('mouseup',  onUp);
-      };
-      document.addEventListener('mousemove', onMove);
-      document.addEventListener('mouseup',  onUp);
+      });
     });
   }
 
-  function appendApiHint(shadow, hint) {
-    if (!hint) return;
-    const st = shadow.getElementById('status');
-    if (!st || st.classList.contains('err')) return;
-    const note = document.createElement('span');
-    note.style.cssText = 'font-size:10px;color:#8b949e;opacity:.55;margin-left:6px';
-    note.textContent = '\u00b7 ' + hint;
-    st.appendChild(note);
-  }
+  // Controller of the live panel (set by init), used by SPA navigation.
+  let panelCtl = null;
+  // Set when the user clicks Close: SPA navigation must not bring the panel
+  // back until the league changes (a full page load resets it naturally).
+  let userClosed = false;
+  let closedLeague = null;
 
   // ─── Main ─────────────────────────────────────────────────────────────────
   async function init() {
+    const prefs = await loadPrefs();
     document.getElementById('gemcheck-host')?.remove();
+    if (!document.body || !tabFromUrl()) return;
 
-    const league = leagueFromUrl();
+    let league = leagueFromUrl();
+    let leagueName = null; // resolved display/API name, null until known
     const { host, shadow } = buildPanel(league);
-    makeDraggable(host, shadow.getElementById('hdr'));
-    makeResizable(shadow);
 
-    const body = shadow.getElementById('body');
-    new ResizeObserver(entries => {
-      body.classList.toggle('grid-layout', entries[0].contentRect.width >= 680);
-    }).observe(body);
-
+    const body   = shadow.getElementById('body');
     const status = shadow.getElementById('status');
     const ctrl   = shadow.getElementById('ctrl');
-    let topN = 8;
-    let gemLQ = { level: 1, quality: 0 };
-    let activeTab = tabFromUrl() || 'gems';
+    const panel  = shadow.getElementById('panel');
+    const tabsEl = shadow.getElementById('tabs');
+    const footer = shadow.getElementById('footer');
+    const themeBtn = shadow.getElementById('btn-theme');
 
-    function updateFontBadge() {
-      const b = shadow.getElementById('font-badge');
-      b.textContent = `\u2697 lvl\u00a0${gemLQ.level} \u00b7 q\u00a0${gemLQ.quality}%`;
+    // ── Restore preferences ──
+    let theme = prefs.theme === 'vaal' ? 'vaal' : 'exalted';
+    let topN = [3, 5, 8].includes(prefs.topN) ? prefs.topN : 8;
+    let gemLQ = { level: 1, quality: 0 };
+    if (typeof prefs.lq === 'string' && /^(1|20)-(0|20)$/.test(prefs.lq)) {
+      const [l, q] = prefs.lq.split('-').map(Number);
+      gemLQ = { level: l, quality: q };
     }
-    updateFontBadge();
+    shadow.getElementById('top-n').value = String(topN);
+    shadow.getElementById('gem-lq').value = `${gemLQ.level}-${gemLQ.quality}`;
+    if (prefs.size && prefs.size.w > 0) panel.style.width = Math.max(MIN_W, Math.min(window.innerWidth - 8, prefs.size.w)) + 'px';
+    if (prefs.pos && isFinite(prefs.pos.left) && isFinite(prefs.pos.top)) {
+      const left = Math.max(0, Math.min(window.innerWidth - 120, prefs.pos.left));
+      const top  = Math.max(0, Math.min(window.innerHeight - 40, prefs.pos.top));
+      host.style.right = 'auto';
+      host.style.left = left + 'px';
+      host.style.top = top + 'px';
+    }
+
+    if (prefs.size && prefs.size.h > 0) panel.style.maxHeight = clampHeight(host, prefs.size.h) + 'px';
+    const onWinResize = () => {
+      if (!host.isConnected) { window.removeEventListener('resize', onWinResize); return; }
+      if (panel.style.maxHeight) panel.style.maxHeight = clampHeight(host, parseInt(panel.style.maxHeight, 10) || 200) + 'px';
+    };
+    window.addEventListener('resize', onWinResize);
+
+    function applyTheme() {
+      panel.dataset.theme = theme;
+      const next = otherTheme(theme);
+      themeBtn.title = `Theme: ${THEMES[theme]} \u2014 switch to ${THEMES[next]} (T)`;
+      themeBtn.setAttribute('aria-label', `Switch to ${THEMES[next]} theme`);
+      themeBtn.setAttribute('aria-pressed', theme === 'vaal' ? 'true' : 'false');
+    }
+    function toggleTheme() {
+      theme = otherTheme(theme);
+      applyTheme();
+      savePrefs({ theme });
+    }
+    applyTheme();
+
+    makeDraggable(host, shadow.getElementById('hdr'), () => {
+      const r = host.getBoundingClientRect();
+      savePrefs({ pos: { left: Math.round(r.left), top: Math.round(r.top) } });
+    });
+    makeResizable(shadow, () => {
+      const r = host.getBoundingClientRect();
+      savePrefs({
+        size: { w: panel.offsetWidth, h: parseInt(panel.style.maxHeight, 10) || 0 },
+        pos: { left: Math.round(r.left), top: Math.round(r.top) },
+      });
+    });
+
+    new ResizeObserver(entries => {
+      body.classList.toggle('wide', entries[0].contentRect.width >= 760);
+    }).observe(body);
+
+    let activeTab = tabFromUrl() || 'gems';
+    let renderedTab = null;
+    let reqSeq = 0; // only the latest loadTab may render
+    let gemView = null; // { results, gcp } of the last Gems render
+    let selectedColour = null;
+
+    function updateLeagueBadge() {
+      const badge = shadow.getElementById('league-badge');
+      badge.textContent = league;
+      leagueName = null;
+      if (typeof resolveLeagueName === 'function') {
+        const asked = league;
+        Promise.resolve(resolveLeagueName(asked)).then(name => {
+          if (name && asked === league) {
+            badge.textContent = name;
+            leagueName = name;
+            if (renderedTab === 'gems' && gemView) renderGems();
+          }
+        }).catch(() => {});
+      }
+    }
+    updateLeagueBadge();
+
+    function renderGems() {
+      const ui = {
+        topN, lq: gemLQ, gcp: gemView.gcp, selected: selectedColour,
+        ctx: { leagueName, slug: league },
+      };
+      const r = gemView.results;
+      renderIntoBody(shadow, renderGemsHtml(r, ui), `${r.totalTransfig} transfigured gems \u00b7 live poe.ninja prices`);
+      body.querySelectorAll('.crow[data-color]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          selectedColour = btn.dataset.color;
+          renderGems();
+          body.querySelector(`.crow[data-color="${selectedColour}"]`)?.focus({ preventScroll: true });
+        });
+      });
+    }
 
     function setActiveTab(tab) {
       activeTab = tab;
       shadow.querySelectorAll('.tab').forEach(el => {
-        el.classList.toggle('active', el.dataset.tab === tab);
+        const on = el.dataset.tab === tab;
+        el.classList.toggle('active', on);
+        el.setAttribute('aria-selected', on ? 'true' : 'false');
+        el.tabIndex = on ? 0 : -1;
       });
-      const isGems = tab === 'gems';
-      ctrl.style.display = isGems ? '' : 'none';
+      ctrl.style.display = tab === 'gems' && !isMinimised() ? '' : 'none';
     }
 
-    async function loadTab(tab, bust = false) {
-      setActiveTab(tab);
-      status.className = 'load';
-      const _hint = TAB_API_HINT[tab] || '';
-      status.textContent = _hint ? `Loading\u2026 \u00b7 ${_hint}` : `Fetching ${league} data\u2026`;
-      if (bust) {
-        if (tab === 'gems') bustCache(league, 'SkillGem');
-        else if (tab === 'fjewels') { bustCache(league, 'stash-ForbiddenJewel'); bustCache(league, 'UniqueJewel'); }
-        else if (tab === 'bosses') {
-          ['UniqueWeapon', 'UniqueArmour', 'UniqueJewel', 'UniqueAccessory', 'UniqueFlask', 'UniqueMap', 'Fragment']
-            .forEach(t => bustCache(league, t));
-        }
-        else bustCache(league, HARVEST_TABS[tab]?.type || tab);
+    function bustTab(lg, tab) {
+      if (typeof bustLeague === 'function') { bustLeague(lg); return; }
+      if (tab === 'gems') bustCache(lg, 'SkillGem');
+      else if (tab === 'fjewels') { bustCache(lg, 'stash-ForbiddenJewel'); bustCache(lg, 'UniqueJewel'); }
+      else if (tab === 'bosses') {
+        ['UniqueWeapon', 'UniqueArmour', 'UniqueJewel', 'UniqueAccessory', 'UniqueFlask', 'UniqueMap', 'Fragment']
+          .forEach(t => bustCache(lg, t));
       }
+      else bustCache(lg, HARVEST_TABS[tab]?.type || tab);
+    }
+
+    function done(tab) { renderedTab = tab; }
+
+    async function loadTab(tab, bust = false) {
+      const my = ++reqSeq;
+      const lg = league;
+      const stale = () => my !== reqSeq || !host.isConnected;
+      setActiveTab(tab);
+      if (renderedTab !== tab) {
+        setHTML(body, '<div class="empty">Loading\u2026</div>');
+        renderedTab = null;
+      }
+      status.className = 'load';
+      status.textContent = `Loading ${leagueName || lg} prices\u2026`;
+      status.title = '';
+      if (TAB_API_HINT[tab]) console.debug('[GemCheck] data:', TAB_API_HINT[tab]);
+      if (bust) bustTab(lg, tab);
 
       try {
         if (tab === 'gems') {
           const [data, currData] = await Promise.all([
-            fetchItems(league, 'SkillGem'),
-            fetchExchange(league, 'Currency').catch(() => ({ lines: [], items: [] })),
+            fetchItems(lg, 'SkillGem'),
+            fetchExchange(lg, 'Currency').catch(() => ({ lines: [], items: [] })),
           ]);
+          if (stale()) return;
           const currLines = normalizeExchangeData(currData).lines;
           const gcpLine   = currLines.find(l => l.name === "Gemcutter's Prism");
-          const gcpPrice  = gcpLine ? (gcpLine.primaryValue || 0) : 0;
-          const gcpIcon   = gcpLine ? (gcpLine.icon || '') : '';
-          render(shadow, processGems(data, topN, gemLQ), topN, { price: gcpPrice, icon: gcpIcon });
+          const gcp = { price: gcpLine ? (gcpLine.primaryValue || 0) : 0, icon: gcpLine ? (gcpLine.icon || '') : '' };
+          gemView = { results: processGems(data, topN, gemLQ), gcp };
+          renderGems();
         } else if (tab === 'fjewels') {
           const [stashData, itemData] = await Promise.allSettled([
-            fetchStash(league, 'ForbiddenJewel'),
-            fetchItems(league, 'UniqueJewel'),
+            fetchStash(lg, 'ForbiddenJewel'),
+            fetchItems(lg, 'UniqueJewel'),
           ]);
+          if (stale()) return;
           const stash = stashData.status === 'fulfilled' ? stashData.value : null;
           const item  = itemData.status  === 'fulfilled' ? itemData.value  : null;
-          // Log raw data to debug field names
-          if (stash) {
-            const sl = stash.lines || [];
-            console.log('[GemCheck] stash lines total:', sl.length, '| sample fields:', sl[0] ? Object.keys(sl[0]) : []);
-            const sorted = [...sl].sort((a, b) => (b.divineValue || 0) - (a.divineValue || 0));
-            if (sorted.length) console.log('[GemCheck] stash most expensive:', sorted[0]);
-            if (sorted.length) console.log('[GemCheck] stash cheapest:', sorted[sorted.length - 1]);
-          }
-          if (item) {
-            const il = (item.lines || []).filter(l => l.name && l.name.includes('Forbidden'));
-            console.log('[GemCheck] UniqueJewel Forbidden entries:', il.length, il.slice(0, 3));
-          }
           const data = stash || item || { lines: [] };
-          renderFJewels(shadow, processFJewels(data));
+          renderIntoBody(shadow, renderFJewelsHtml(processFJewels(data)), 'Average price per passive \u00b7 live poe.ninja prices');
         } else if (tab === 'bosses') {
-          const priceData = await fetchBossPrices(league);
+          const priceData = await fetchBossPrices(lg);
+          if (stale()) return;
           const results = BOSS_DATA.map(boss => ({
             boss,
             normal: processBoss(boss, 'normal', priceData),
             uber:   processBoss(boss, 'uber',   priceData),
           }));
-          renderBosses(shadow, results);
+          renderIntoBody(shadow, renderBossesHtml(results), 'Drop rates from poewiki \u00b7 live poe.ninja prices');
         } else if (tab === 'essences') {
           const cfg = HARVEST_TABS.essences;
           const [data, lfData, itemData] = await Promise.all([
-            (cfg.useExchange ? fetchExchange(league, cfg.type) : fetchItems(league, cfg.type)),
-            fetchLifeforce(league),
-            cfg.useExchange ? fetchItems(league, cfg.type).catch(() => ({ lines: [] })) : Promise.resolve({ lines: [] }),
+            (cfg.useExchange ? fetchExchange(lg, cfg.type) : fetchItems(lg, cfg.type)),
+            fetchLifeforce(lg),
+            cfg.useExchange ? fetchItems(lg, cfg.type).catch(() => ({ lines: [] })) : Promise.resolve({ lines: [] }),
           ]);
+          if (stale()) return;
           const itemIcons = {};
           for (const l of (itemData.lines || [])) { if (l.name && l.icon) itemIcons[l.name] = l.icon; }
           const enrichedLf = { ...lfData, icons: { ...itemIcons, ...(lfData.icons || {}) } };
-          renderEssences(shadow, processEssences(data, enrichedLf));
+          const tiers = processEssences(data, enrichedLf);
+          const html = tiers && tiers.length
+            ? tiers.map(res => harvestBlockHtml({ ...res, lfName: 'Primal Crystallised Lifeforce', lfCount: 30 },
+                { title: `${res.tier} Essences`, noun: HARVEST_COPY.essences.noun })).join('')
+            : '<div class="empty">No Essences prices for this league yet.</div>';
+          renderIntoBody(shadow, html, 'Harvest swaps \u00b7 live poe.ninja prices');
+          status.title = 'Every essence of the tier is equally likely. ' + STATUS_TITLE;
         } else {
           const cfg = HARVEST_TABS[tab];
+          const copy = HARVEST_COPY[tab] || { name: cfg.label, noun: 'item' };
           const [dataResult, lfData, itemData] = await Promise.all([
-            (cfg.useExchange ? fetchExchange(league, cfg.type) : fetchItems(league, cfg.type))
+            (cfg.useExchange ? fetchExchange(lg, cfg.type) : fetchItems(lg, cfg.type))
               .catch(() => ({ lines: [], _unavailable: true })),
-            fetchLifeforce(league),
-            cfg.useExchange ? fetchItems(league, cfg.type).catch(() => ({ lines: [] })) : Promise.resolve({ lines: [] }),
+            fetchLifeforce(lg),
+            cfg.useExchange ? fetchItems(lg, cfg.type).catch(() => ({ lines: [] })) : Promise.resolve({ lines: [] }),
           ]);
+          if (stale()) return;
           const itemIcons = {};
           for (const l of (itemData.lines || [])) { if (l.name && l.icon) itemIcons[l.name] = l.icon; }
           const enrichedLf = { ...lfData, icons: { ...itemIcons, ...(lfData.icons || {}) } };
-          if (dataResult._unavailable) {
-            renderIntoBody(shadow, `<div class="empty">${escHtml(cfg.label)} data is not available for this league.</div>`, '');
-          } else {
-            renderHarvest(shadow, processHarvest(dataResult, enrichedLf, cfg), cfg.label);
-          }
+          const res = dataResult._unavailable ? null : processHarvest(dataResult, enrichedLf, cfg);
+          const empty = `<div class="empty">No ${escHtml(copy.name)} prices for this league yet.</div>`;
+          const html = res ? harvestBlockHtml(res, { noun: copy.noun, showProb: res.showProb, weightsNote: cfg.weightsNote }) : empty;
+          const weighted = !!cfg.weights;
+          renderIntoBody(shadow, html, weighted
+            ? 'Swap chances from ~2,000 real swaps recorded by lifewithoutpants_ (YouTube) \u00b7 live poe.ninja prices'
+            : 'Harvest swaps \u00b7 live poe.ninja prices');
+          if (!weighted) status.title = 'Swap chances are estimated from how often each one trades. ' + STATUS_TITLE;
         }
-        appendApiHint(shadow, TAB_API_HINT[tab]);
+        done(tab);
       } catch (err) {
+        if (stale()) return;
+        console.warn('[GemCheck] load failed:', err, TAB_API_HINT[tab] || '');
+        const msg = friendlyError(err);
+        if (renderedTab !== tab) setHTML(body, `<div class="empty">${escHtml(msg)}</div>`);
         status.className = 'err';
-        status.textContent = `Error: ${err.message}`;
+        status.textContent = '\u26A0 ' + msg;
+        status.title = '';
       }
+    }
+
+    function isMinimised() {
+      return body.style.display === 'none';
+    }
+    function toggleMinimise() {
+      const hidden = isMinimised();
+      if (!hidden) {
+        // Keep focus in the panel so Esc can expand it again.
+        const a = shadow.activeElement;
+        if (a && (body.contains(a) || tabsEl.contains(a) || ctrl.contains(a) || footer.contains(a))) panel.focus({ preventScroll: true });
+      }
+      [body, tabsEl, footer].forEach(el => (el.style.display = hidden ? '' : 'none'));
+      if (hidden) setActiveTab(activeTab); else ctrl.style.display = 'none';
+      const btn = shadow.getElementById('btn-min');
+      btn.title = hidden ? 'Minimise (Esc)' : 'Expand (Esc)';
+      btn.setAttribute('aria-label', hidden ? 'Minimise' : 'Expand');
+      shadow.getElementById('ico-min').style.display = hidden ? '' : 'none';
+      shadow.getElementById('ico-max').style.display = hidden ? 'none' : '';
     }
 
     // Wire tab clicks
@@ -926,43 +1199,119 @@
       el.addEventListener('click', () => loadTab(el.dataset.tab));
     });
 
+    themeBtn.onclick = toggleTheme;
     shadow.getElementById('btn-refresh').onclick = () => loadTab(activeTab, true);
-    shadow.getElementById('btn-close').onclick   = () => host.remove();
-    shadow.getElementById('btn-min').onclick = () => {
-      const body   = shadow.getElementById('body');
-      const tabs   = shadow.getElementById('tabs');
-      const st     = shadow.getElementById('status');
-      const hidden = body.style.display === 'none';
-      [body, tabs, st].forEach(el => (el.style.display = hidden ? '' : 'none'));
-      if (hidden) setActiveTab(activeTab); else ctrl.style.display = 'none';
-      shadow.getElementById('btn-min').textContent = hidden ? '—' : '□';
-    };
+    shadow.getElementById('btn-close').onclick   = () => { host.remove(); panelCtl = null; userClosed = true; closedLeague = leagueFromUrl(); };
+    shadow.getElementById('btn-min').onclick     = toggleMinimise;
     shadow.getElementById('top-n').onchange = e => {
       topN = parseInt(e.target.value, 10);
+      savePrefs({ topN });
       loadTab('gems');
     };
     shadow.getElementById('gem-lq').onchange = e => {
       const [l, q] = e.target.value.split('-').map(Number);
       gemLQ = { level: l, quality: q };
-      updateFontBadge();
+      savePrefs({ lq: e.target.value });
       loadTab('gems');
+    };
+
+    // Keyboard — only while focus is inside the panel (keydown never reaches
+    // this listener otherwise). ←/→ tabs, R refresh, T theme, Esc minimise.
+    panel.addEventListener('keydown', e => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const t = e.target;
+      if (t && (t.tagName === 'SELECT' || t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return;
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        if (isMinimised()) return;
+        const i = TAB_ORDER.indexOf(activeTab);
+        const next = TAB_ORDER[(i + (e.key === 'ArrowRight' ? 1 : TAB_ORDER.length - 1)) % TAB_ORDER.length];
+        e.preventDefault(); e.stopPropagation();
+        loadTab(next);
+        shadow.querySelector(`.tab[data-tab="${next}"]`)?.focus();
+      } else if ((e.key === 'r' || e.key === 'R') && !e.shiftKey) {
+        e.preventDefault(); e.stopPropagation();
+        loadTab(activeTab, true);
+      } else if ((e.key === 't' || e.key === 'T') && !e.shiftKey) {
+        e.preventDefault(); e.stopPropagation();
+        toggleTheme();
+      } else if (e.key === 'Escape') {
+        e.preventDefault(); e.stopPropagation();
+        toggleMinimise();
+      }
+    });
+    // Clicking non-focusable panel content focuses the panel so keys work.
+    panel.addEventListener('mousedown', e => {
+      if (!e.target.closest('button, select, input, a')) panel.focus({ preventScroll: true });
+    });
+
+    panelCtl = {
+      host,
+      get league() { return league; },
+      get activeTab() { return activeTab; },
+      setLeague(lg, tab) {
+        league = lg;
+        gemView = null;
+        renderedTab = null;
+        updateLeagueBadge();
+        loadTab(tab || activeTab);
+      },
+      showTab(tab) { if (tab !== activeTab) loadTab(tab); },
     };
 
     loadTab(activeTab);
   }
 
   // ─── SPA navigation detection ─────────────────────────────────────────────
-  const _origPush    = history.pushState.bind(history);
-  const _origReplace = history.replaceState.bind(history);
-  history.pushState    = (...a) => { _origPush(...a);    maybeInit(); };
-  history.replaceState = (...a) => { _origReplace(...a); maybeInit(); };
-  window.addEventListener('popstate', maybeInit);
+  // poe.ninja navigates with history.pushState in the page (MAIN) world; the
+  // patch there is in src/interceptor.js, which posts {__gcNav} here. popstate
+  // covers back/forward, and a cheap href poll is the last-resort fallback.
+  let lastHref = location.href;
+  let lastUrlTab = tabFromUrl();
+  let navTimer = 0;
 
-  function maybeInit() {
-    if (tabFromUrl() && !document.getElementById('gemcheck-host')) {
-      setTimeout(init, 600);
+  function onUrlMaybeChanged() {
+    if (location.href === lastHref) return;
+    clearTimeout(navTimer);
+    // Let the SPA settle (it may push/replace several times in a row).
+    navTimer = setTimeout(handleNavigation, 250);
+  }
+
+  function handleNavigation() {
+    if (location.href === lastHref) return;
+    lastHref = location.href;
+    const tab = tabFromUrl();
+    const prevUrlTab = lastUrlTab;
+    lastUrlTab = tab;
+
+    const ctl = panelCtl && panelCtl.host.isConnected ? panelCtl : null;
+    if (!tab) {
+      if (ctl) ctl.host.style.display = 'none';
+      return;
+    }
+    if (!ctl) {
+      // No panel yet (first supported page in this tab, or the user closed it).
+      if (userClosed) {
+        if (leagueFromUrl() === closedLeague) return;
+        userClosed = false;
+      }
+      setTimeout(() => { if (tabFromUrl() && !(panelCtl && panelCtl.host.isConnected)) init(); }, 300);
+      return;
+    }
+    ctl.host.style.display = '';
+    const lg = leagueFromUrl();
+    if (lg !== ctl.league) {
+      ctl.setLeague(lg, tab !== prevUrlTab ? tab : ctl.activeTab);
+    } else if (tab !== prevUrlTab) {
+      ctl.showTab(tab);
     }
   }
+
+  window.addEventListener('message', e => {
+    if (e.source !== window || e.origin !== location.origin) return;
+    if (e.data && e.data.__gcNav) onUrlMaybeChanged();
+  });
+  window.addEventListener('popstate', onUrlMaybeChanged);
+  setInterval(onUrlMaybeChanged, 1000);
 
   // Initial load
   if (document.readyState === 'loading') {
