@@ -23,7 +23,8 @@ const cases = {
   'fjewels': () => R.fjewelsHtml(),
   'bosses-default': () => R.bossesHtml(),
   'bosses-name-asc': () => R.bossesHtml({ sort: 'name', dir: 1, open: null }),
-  'bosses-uber-asc-open-maven': () => R.bossesHtml({ sort: 'uber', dir: 1, open: 'maven' }),
+  'bosses-uber-asc-open-maven': () => R.bossesHtml({ mode: 'uber', sort: 'profit', dir: 1, open: 'maven' }),
+  'bosses-entry-desc': () => R.bossesHtml({ mode: 'normal', sort: 'entry', dir: -1, open: null }),
 };
 
 for (const [name, build] of Object.entries(cases)) {
@@ -36,7 +37,7 @@ test('snapshot inputs are real data, not empty states', async () => {
     await R.essencesHtml(), await R.fjewelsHtml(), await R.bossesHtml()]) {
     assert.doesNotMatch(html, /class="empty"/);
   }
-  const open = await R.bossesHtml({ sort: 'best', dir: -1, open: 'maven' });
+  const open = await R.bossesHtml({ mode: 'normal', sort: 'profit', dir: -1, open: 'maven' });
   assert.match(open, /<div class="bitem open">/);
   assert.equal((open.match(/<div class="bitem open">/g) || []).length, 1);
   assert.match(await R.gemsHtml({ selected: 'b' }), /class="crow sel" data-color="b"/);
@@ -128,7 +129,7 @@ test('empty states of the harvest, essences, forbidden and bosses tabs', async (
   assert.equal(tab('essences').render({ tiers: null }).html, '<div class="empty">No Essences prices for this league yet.</div>');
   assert.equal(ui.renderFJewelsHtml(null), '<div class="empty">No Forbidden Jewel prices for this league yet.</div>');
   assert.equal(ui.renderFJewelsHtml({ flame: {}, flesh: {} }), '<div class="empty">No Forbidden Jewel prices for this league yet.</div>');
-  const bosses = ui.renderBossesHtml([], { sort: 'best', dir: -1, open: null });
+  const bosses = ui.renderBossesHtml([], { mode: 'normal', sort: 'profit', dir: -1, open: null });
   assert.doesNotMatch(bosses, /class="bitem/);
   matchSnapshot('bosses-empty', bosses);
 });

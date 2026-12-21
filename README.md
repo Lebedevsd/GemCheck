@@ -49,7 +49,7 @@ GemCheck works out the average value and your chances for both, from live poe.ni
 - **Columns**: typical (median) first, then average, cheapest and priciest. A few very expensive passives pull the average up.
 
 ### Bosses (Fragments page)
-- **One table, one row per boss** — profit per kill for normal and uber (the average value of the drops minus the entry cost), most profitable first; click a column to sort.
+- **Normal / Uber switch**, then one table, one row per boss — entry cost and profit per kill (the average value of the drops minus the entry cost), most profitable first; click a column to sort.
 - **Click a boss** to open its drops: entry cost, each unique with its chance and price, and bonus drops.
 - Uniques are priced from their plain listing, not 5- or 6-link copies. poe.ninja only prices identified items; unidentified ones often sell for more.
 - Forbidden Flame and Flesh drops use the Forbidden tab's estimate (the average, higher for Uber kills), marked *est.*

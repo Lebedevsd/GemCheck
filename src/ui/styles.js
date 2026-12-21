@@ -182,7 +182,17 @@
 
     /* ── Bosses ── */
     .btbl { padding-top: 6px; padding-bottom: 6px; }
-    .bhead, .brow { display: grid; grid-template-columns: 14px 1fr 86px 86px; align-items: center; gap: 8px; }
+    .bintro { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .bmodes { display: inline-flex; border: 1px solid var(--gc-line); border-radius: 6px; padding: 2px; flex-shrink: 0; }
+    .bmode {
+      appearance: none; background: none; border: 0; cursor: pointer; border-radius: 4px;
+      padding: 3px 12px; font-size: 12px; font-weight: 600; color: var(--gc-text-2);
+    }
+    .bmode:hover { color: var(--gc-text); }
+    .bmode.on { background: var(--gc-line); color: var(--gc-text); }
+    .bhead, .brow { display: grid; grid-template-columns: 14px 1fr 72px 80px; align-items: center; gap: 8px; }
+    .bent { font-weight: 400; color: var(--gc-text-2); }
+    .bitem.none .bname { color: var(--gc-text-2); font-weight: 400; }
     .bhead { padding: 0 8px 4px; margin: 0 -8px; border-bottom: 1px solid var(--gc-line); }
     .bsort {
       appearance: none; background: none; border: 0; cursor: pointer; padding: 2px 0;
@@ -206,9 +216,7 @@
     .open .chev { transform: rotate(90deg); }
     .bbody { padding: 0 0 10px 22px; }
     .bbody[hidden] { display: none; }
-    .bcols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
     .bcol { min-width: 0; }
-    .bcol-title { font-size: 12px; font-weight: 600; color: var(--gc-text-2); padding-bottom: 3px; margin-top: 4px; border-bottom: 1px solid var(--gc-line); }
     .blabel { font-size: 12px; color: var(--gc-text-2); margin: 8px 0 2px; }
     .blabel .sub { margin-left: 4px; }
     .bsum { font-size: 12px; color: var(--gc-text-2); margin: 4px 0 4px; }

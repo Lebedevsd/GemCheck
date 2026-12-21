@@ -81,14 +81,24 @@ test('gems click handler picks a colour and asks to refocus it', () => {
 test('boss sort buttons toggle direction and switch keys', () => {
   const bosses = h.TABS.find(t => t.id === 'bosses');
   const ui = bosses.initUi();
-  assert.deepEqual(plain(ui), { sort: 'best', dir: -1, open: null });
+  assert.deepEqual(plain(ui), { mode: 'normal', sort: 'profit', dir: -1, open: null });
   const sortBy = key => bosses.onClick(el({ '.bsort[data-sort]': { dataset: { sort: key } } }), ui);
   assert.equal(sortBy('name'), '.bsort[data-sort="name"]');
-  assert.deepEqual(plain(ui), { sort: 'name', dir: 1, open: null });
+  assert.deepEqual(plain(ui), { mode: 'normal', sort: 'name', dir: 1, open: null });
   sortBy('name');
   assert.equal(ui.dir, -1);
-  sortBy('uber');
-  assert.deepEqual(plain(ui), { sort: 'uber', dir: -1, open: null });
+  sortBy('entry');
+  assert.deepEqual(plain(ui), { mode: 'normal', sort: 'entry', dir: -1, open: null });
+});
+
+test('boss Normal/Uber switch keeps the sort and asks to refocus', () => {
+  const bosses = h.TABS.find(t => t.id === 'bosses');
+  const ui = bosses.initUi();
+  const pick = mode => bosses.onClick(el({ '.bmode[data-mode]': { dataset: { mode } } }), ui);
+  assert.equal(pick('uber'), '.bmode[data-mode="uber"]');
+  assert.deepEqual(plain(ui), { mode: 'uber', sort: 'profit', dir: -1, open: null });
+  pick('normal');
+  assert.equal(ui.mode, 'normal');
 });
 
 test('boss accordion toggles in place, one open at a time', () => {
