@@ -186,7 +186,9 @@ var HARVEST_TABS = {
                  'Unstable Catalyst':     0.0160,
                } },
   essences:  { label: 'Essences',  type: 'Essence',     lifeforce: 'Primal Crystallised Lifeforce', cost: 30, useExchange: true },
-  astrolabes:{ label: 'Astrolabes', type: 'Astrolabe', lifeforce: 'Primal Crystallised Lifeforce', cost: 400, useExchange: true },
+  // Hidden for now: astrolabe swap weights are unknown (a uniform guess), so
+  // the tab is not shown and the Astrolabes page gets no panel.
+  // astrolabes:{ label: 'Astrolabes', type: 'Astrolabe', lifeforce: 'Primal Crystallised Lifeforce', cost: 400, useExchange: true },
   delirium:  { label: 'Deli Orbs', type: 'DeliriumOrb', lifeforce: 'Primal Crystallised Lifeforce', cost: 30, useExchange: true, showProb: true,
                // Observed drop rates from a ~1955-swap experiment (pre-3.29); processHarvest renormalises
                // over the orbs present on the exchange. No newer data exists as of 3.30 (Covens).
@@ -510,7 +512,7 @@ var TAB_API_HINT = {
   catalysts:  'exchange/Currency \u00b7 currencyoverview',
   essences:   'exchange/Essence \u00b7 currencyoverview',
   delirium:   'exchange/DeliriumOrb \u00b7 currencyoverview',
-  astrolabes: 'exchange/Astrolabe \u00b7 currencyoverview',
+  // astrolabes: hidden (see HARVEST_TABS)
   fjewels:    'stash/ForbiddenJewel',
   bosses:     'itemoverview/Unique\u00d76+Invitation \u00b7 exchange/Fragment \u00b7 currencyoverview/Currency',
 };

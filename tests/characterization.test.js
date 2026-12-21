@@ -93,13 +93,12 @@ test('processBoss EV sums rated drops minus entry', () => {
     },
   };
   const r = ctx.processBoss(boss, 'normal', {
-    prices: { Key: 5, U1: 999, U2: 20, E: 100, Add: 4 },
-    unidPrices: { U1: 10 },
+    prices: { Key: 5, U1: 10, U2: 20, E: 100, Add: 4 },
   });
   near(r.entryCost, 10);
   near(r.dropEv, 0.6 * 10 + 0.4 * 20 + 0.1 * 100 + 0.5 * 4);
   near(r.netEv, r.dropEv - 10);
-  assert.equal(ctx.processBoss(boss, 'uber', { prices: {}, unidPrices: {} }), null);
+  assert.equal(ctx.processBoss(boss, 'uber', { prices: {} }), null);
 });
 
 test('processFJewels avg over priced variants', () => {
@@ -110,11 +109,11 @@ test('processFJewels avg over priced variants', () => {
     { name: 'P3', variant: 'Forbidden Flame', divineValue: 0 },
     { name: 'P4', variant: 'Forbidden Flesh', divineValue: 9 },
   ] });
-  near(r.flame.all.avg, 3);
-  assert.equal(r.flame.all.min, 2);
-  assert.equal(r.flame.all.max, 4);
-  assert.equal(r.flame.all.count, 3);
-  near(r.flesh.all.avg, 9);
+  near(r.flame.uber.avg, 3);
+  assert.equal(r.flame.uber.min, 2);
+  assert.equal(r.flame.uber.max, 4);
+  assert.equal(r.flame.uber.count, 3);
+  near(r.flesh.uber.avg, 9);
 });
 
 test('processGems groups variants from TRANSFIG_GEMS and excludes Trarthus', () => {

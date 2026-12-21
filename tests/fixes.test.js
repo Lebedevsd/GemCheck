@@ -299,10 +299,10 @@ test('processFJewels exposes priced and total counts', () => {
     { name: 'P3', variant: 'Forbidden Flame', divineValue: 0 },
     { name: 'P4', variant: 'Forbidden Flame' },
   ] });
-  assert.equal(r.flame.all.priced, 2);
-  assert.equal(r.flame.all.total, 4);
+  assert.equal(r.flame.uber.priced, 2);
+  assert.equal(r.flame.uber.total, 4);
   const cov = ctx.processFJewels(fixture('stash_ForbiddenJewel.json'));
-  assert.ok(cov.flame.all.total >= cov.flame.all.priced && cov.flame.all.priced > 0);
+  assert.ok(cov.flame.uber.total >= cov.flame.uber.priced && cov.flame.uber.priced > 0);
 });
 
 // ── g. Boss uncounted drops ──────────────────────────────────────────────
@@ -316,7 +316,7 @@ test('processBoss marks uncounted drops with reasons', () => {
       extraDrops: [{ name: 'E', rate: 0.1 }],
     },
   };
-  const r = ctx.processBoss(boss, 'normal', { prices: { U1: 10, U2: 50, E: 1 }, unidPrices: {} });
+  const r = ctx.processBoss(boss, 'normal', { prices: { U1: 10, U2: 50, E: 1 } });
   assert.equal(r.drops[0].counted, true);
   assert.equal(r.drops[1].counted, false);
   assert.equal(r.extraDrops[0].counted, true);
@@ -329,7 +329,7 @@ test('processBoss marks uncounted drops with reasons', () => {
 test('processBoss lists unpriced entry items as uncounted', () => {
   const { ctx } = load();
   const boss = { normal: { entry: [{ name: 'Key', qty: 2 }, { name: 'Frag', qty: 1 }], drops: [{ name: 'U', rate: 1 }] } };
-  const r = ctx.processBoss(boss, 'normal', { prices: { Frag: 3, U: 10 }, unidPrices: {} });
+  const r = ctx.processBoss(boss, 'normal', { prices: { Frag: 3, U: 10 } });
   assert.equal(r.entryItems[0].counted, false);
   assert.equal(r.entryItems[1].counted, true);
   assert.equal(r.entryCost, 3);
