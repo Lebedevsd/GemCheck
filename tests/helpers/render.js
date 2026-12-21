@@ -37,7 +37,7 @@ async function tabHtml(id, tabUi, opts = {}) {
 // opts: { topN, lq, selected, ctx }
 const gemsHtml = (opts = {}) => tabHtml('gems', { selected: opts.selected ?? null }, opts);
 const fjewelsHtml = () => tabHtml('fjewels');
-// bossUi: { sort, dir, open } — the Bosses tab starts at { sort: 'best', dir: -1, open: null }.
+// bossUi: { mode, sort, dir, open } — the Bosses tab starts at { mode: 'normal', sort: 'profit', dir: -1, open: null }.
 const bossesHtml = bossUi => tabHtml('bosses', bossUi);
 const essencesHtml = () => tabHtml('essences');
 // catalysts / delirium
