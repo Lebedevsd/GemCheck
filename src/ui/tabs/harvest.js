@@ -129,7 +129,8 @@
     };
   }
 
-  tabs.catalysts = harvestTab('catalysts', 'Catalysts', 'Catalysts', 'catalyst', ['currency']);
+  // No page of its own: the Currency page opens on Gems (see tabs/gems.js).
+  tabs.catalysts = harvestTab('catalysts', 'Catalysts', 'Catalysts', 'catalyst', []);
   tabs.essences = {
     id: 'essences', label: 'Essences', title: HARVEST_TITLE, paths: ['essences'],
     async load(lg) {

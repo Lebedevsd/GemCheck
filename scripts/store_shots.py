@@ -15,11 +15,11 @@ import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, 'assets', 'store')
-SHOTS = [  # (poe.ninja category, theme, file)
-    ('skill-gems', 'exalted', '1-gems.png'),
-    ('currency', 'vaal', '2-catalysts.png'),
-    ('fragments', 'exalted', '3-bosses.png'),
-    ('forbidden-jewels', 'vaal', '4-forbidden.png'),
+SHOTS = [  # (poe.ninja category, theme, file, tab to click or None)
+    ('skill-gems', 'exalted', '1-gems.png', None),
+    ('currency', 'vaal', '2-catalysts.png', 'catalysts'),  # Currency opens on Gems
+    ('fragments', 'exalted', '3-bosses.png', None),
+    ('forbidden-jewels', 'vaal', '4-forbidden.png', None),
 ]
 CANDIDATES = [
     r'C:\Program Files\Google\Chrome\Application\chrome.exe',
@@ -57,14 +57,15 @@ def main():
             except OSError:
                 time.sleep(0.1)
         os.makedirs(OUT, exist_ok=True)
-        for category, theme, name in SHOTS:
+        for category, theme, name, tab in SHOTS:
             with tempfile.TemporaryDirectory() as profile:
                 dst = os.path.join(OUT, name)
                 subprocess.run([browser, '--headless=new', '--disable-gpu', '--hide-scrollbars',
                                 f'--user-data-dir={profile}', '--window-size=1280,800',
                                 '--force-device-scale-factor=1', '--virtual-time-budget=6000',
                                 f'--screenshot={dst}',
-                                f'http://127.0.0.1:{port}/poe1/economy/covens/{category}?store=1&theme={theme}'],
+                                f'http://127.0.0.1:{port}/poe1/economy/covens/{category}?store=1&theme={theme}'
+                                + (f'&tab={tab}' if tab else '')],
                                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
                 print(f'  {name}')
         shutil.copyfile(os.path.join(OUT, SHOTS[0][2]), os.path.join(ROOT, 'assets', 'screenshot_store.png'))

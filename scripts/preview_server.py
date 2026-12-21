@@ -82,7 +82,17 @@ STORE_COPY = {
 }
 
 
-def store_page(league, category, theme):
+def tab_script(tab):
+    """Click a panel tab once the panel is up (for pages that open on another tab)."""
+    if not tab:
+        return ""
+    sel = json.dumps(f'.tab[data-tab="{tab}"]')
+    return ("<script>(function go(n){var h=[].find.call(document.querySelectorAll('*'),function(e){return e.shadowRoot});"
+            f"var b=h&&h.shadowRoot.querySelector({sel});"
+            "if(b)b.click();else if(n)setTimeout(function(){go(n-1)},100);})(50);</script>")
+
+
+def store_page(league, category, theme, tab=None):
     """1280×800 store screenshot: marketing copy on the left, the real panel on the right."""
     head, bullets = STORE_COPY.get(category, STORE_COPY["skill-gems"])
     theme = "vaal" if theme == "vaal" else "exalted"
@@ -107,6 +117,7 @@ def store_page(league, category, theme):
  .foot{{position:absolute;left:72px;bottom:40px;color:{text2};font-size:14px}}
 </style>
 {scripts}
+{tab_script(tab)}
 </head><body>
 <div class="copy"><div class="brand">GemCheck for poe.ninja</div><h1>{html.escape(head)}</h1><ul>{lis}</ul></div>
 <div class="foot">Live prices · Chrome &amp; Firefox · free</div>
@@ -151,7 +162,9 @@ class Handler(BaseHTTPRequestHandler):
             if cat in CATEGORIES:
                 if q.get("store"):
                     theme = (q.get("theme") or ["exalted"])[0]
-                    return self.send(200, store_page(parts[2], cat, theme), MIME[".html"])
+                    tab = (q.get("tab") or [""])[0]
+                    tab = tab if tab.isalpha() else None
+                    return self.send(200, store_page(parts[2], cat, theme, tab), MIME[".html"])
                 return self.send(200, page(parts[2], cat), MIME[".html"])
         if path == "/poe1/api/data/index-state":
             return self.json((FIXTURES / "index-state.json").read_bytes())

@@ -33,7 +33,7 @@ It uses the live prices of the league you are looking at. No setup.
   • Pick the gem level and quality you actually sell at, and see what
     20% quality would cost you in Gemcutter's Prisms.
 
-  HARVEST SWAPS (Currency, Essences, Delirium Orbs pages)
+  HARVEST SWAPS (Catalysts tab, Essences and Delirium Orbs pages)
 
   • Swap or keep, for every item. A swap costs lifeforce and gives you
     a different random item of the same kind. GemCheck marks the ones

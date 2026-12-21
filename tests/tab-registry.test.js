@@ -13,13 +13,13 @@ test('tabFromUrl maps every supported economy page', () => {
   const cases = {
     '/poe1/economy/covens/skill-gems': 'gems',
     '/poe1/economy/covens/skill-gems/divergent-arc': 'gems',
-    '/poe1/economy/covens/currency': 'catalysts',
+    '/poe1/economy/covens/currency': 'gems',
     '/poe1/economy/covens/essences': 'essences',
     '/poe1/economy/covens/delirium-orbs': 'delirium',
     '/poe1/economy/covens/forbidden-jewels': 'fjewels',
     '/poe1/economy/covens/fragments': 'bosses',
     '/poe1/economy/covens/invitations': 'bosses',
-    '/poe1/economy/standard/currency': 'catalysts',
+    '/poe1/economy/standard/currency': 'gems',
   };
   for (const [p, tab] of Object.entries(cases)) assert.equal(h.tabFromUrl(p), tab, p);
 });
