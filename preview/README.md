@@ -26,8 +26,9 @@ Reload the page after editing `src/` — nothing is cached.
 
 ## How it works
 
-- The page loads `preview/shim.js`, then `src/interceptor.js`, `src/data.js`,
-  `src/loader.js`, `src/content.js` — the manifest order.
+- The page loads `preview/shim.js`, then `src/interceptor.js`,
+  `src/gen/gems.js`, `src/data.js`, `src/loader.js`, `src/content.js` — the
+  manifest order.
 - `shim.js` rewrites `fetch('https://poe.ninja/...')` to same-origin `/...` and
   stubs `chrome.storage.local` (localStorage, keys prefixed `gc-preview:`) and
   `chrome.runtime`.
