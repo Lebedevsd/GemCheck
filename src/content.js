@@ -361,7 +361,17 @@
 
     /* ── Bosses ── */
     .btbl { padding-top: 6px; padding-bottom: 6px; }
-    .bhead, .brow { display: grid; grid-template-columns: 14px 1fr 86px 86px; align-items: center; gap: 8px; }
+    .bintro { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .bmodes { display: inline-flex; border: 1px solid var(--gc-line); border-radius: 6px; padding: 2px; flex-shrink: 0; }
+    .bmode {
+      appearance: none; background: none; border: 0; cursor: pointer; border-radius: 4px;
+      padding: 3px 12px; font-size: 12px; font-weight: 600; color: var(--gc-text-2);
+    }
+    .bmode:hover { color: var(--gc-text); }
+    .bmode.on { background: var(--gc-line); color: var(--gc-text); }
+    .bhead, .brow { display: grid; grid-template-columns: 14px 1fr 72px 80px; align-items: center; gap: 8px; }
+    .bent { font-weight: 400; color: var(--gc-text-2); }
+    .bitem.none .bname { color: var(--gc-text-2); font-weight: 400; }
     .bhead { padding: 0 8px 4px; margin: 0 -8px; border-bottom: 1px solid var(--gc-line); }
     .bsort {
       appearance: none; background: none; border: 0; cursor: pointer; padding: 2px 0;
@@ -385,9 +395,7 @@
     .open .chev { transform: rotate(90deg); }
     .bbody { padding: 0 0 10px 22px; }
     .bbody[hidden] { display: none; }
-    .bcols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
     .bcol { min-width: 0; }
-    .bcol-title { font-size: 12px; font-weight: 600; color: var(--gc-text-2); padding-bottom: 3px; margin-top: 4px; border-bottom: 1px solid var(--gc-line); }
     .blabel { font-size: 12px; color: var(--gc-text-2); margin: 8px 0 2px; }
     .blabel .sub { margin-left: 4px; }
     .bsum { font-size: 12px; color: var(--gc-text-2); margin: 4px 0 4px; }
@@ -703,13 +711,12 @@
   }
 
   // ─── Bosses tab ───────────────────────────────────────────────────────────
-  // ui: { sort: 'best'|'name'|'normal'|'uber', dir: -1|1, open: boss id|null }
+  // ui: { mode: 'normal'|'uber', sort: 'name'|'entry'|'profit', dir: -1|1, open: boss id|null }
   function renderBossesHtml(bossResults, ui) {
     function signed(v) {
       return `<span class="num ${v > 0 ? 'pos' : v < 0 ? 'neg' : ''}">${fmtSigned(v)}</span>`;
     }
     function entryHtml(result) {
-      if (!result) return '<div class="bcol"></div>';
       const { entryItems, entryCost } = result;
       if (!entryItems.length) return '<div class="bcol"><div class="drow"><span class="dn">Free</span></div></div>';
       let label, title = '';
@@ -735,19 +742,13 @@
       return `class="drow"${extraTitle ? ` title="${escHtml(d.name + '\n' + extraTitle)}"` : ''}`;
     }
     const EST_TIP = 'Estimate for an unidentified jewel: the average over its passives, each equally likely. Uber kills can also drop the 7 Uber-only passives.';
-    // `alt` = the same drop priced for the other version (bonus drops are
-    // shared, but Forbidden jewels are worth more from an Uber kill).
-    function dropRow(d, extraTitle, alt) {
-      const est = d.est || (alt && alt.est);
+    function dropRow(d, extraTitle) {
       const price = d.price > 0 ? fmtC(d.price) : 'no price';
-      const both = alt && fmtC(alt.price) !== fmtC(d.price);
       return `<div ${dropAttrs(d, extraTitle)}>`
         + (d.rate != null ? `<span class="rate num">${pct(d.rate)}</span>` : '<span class="rate" title="Drop rate unknown">?</span>')
         + `<span class="dn" title="${escHtml(d.name)}">${escHtml(d.name)}</span>`
-        + (est ? `<span class="tag help" title="${escHtml(EST_TIP)}">est.</span>` : '')
-        + (both
-          ? `<span class="dp num" title="Normal \u00b7 Uber">${price} \u00b7 ${alt.price > 0 ? fmtC(alt.price) : 'no price'}</span>`
-          : `<span class="dp num">${price}</span>`)
+        + (d.est ? `<span class="tag help" title="${escHtml(EST_TIP)}">est.</span>` : '')
+        + `<span class="dp num">${price}</span>`
         + '</div>';
     }
     function leftOut(result) {
@@ -759,7 +760,6 @@
       return `<div class="note">Left out: ${escHtml(parts.join(', '))}</div>`;
     }
     function dropsHtml(result) {
-      if (!result) return '<div class="bcol"><div class="sub">No prices yet</div></div>';
       return '<div class="bcol">'
         + `<div class="bsum">Avg. value <b class="num">${fmtC(result.dropEv)}</b> \u00b7 Profit ${signed(result.netEv)}</div>`
         + result.drops.map(d => dropRow(d)).join('')
@@ -767,69 +767,77 @@
         + leftOut(result)
         + '</div>';
     }
-    const profit = (r, v) => (r[v] ? r[v].netEv : null);
-    const best = r => Math.max(profit(r, 'normal') ?? -Infinity, profit(r, 'uber') ?? -Infinity);
-    const sort = (ui && ui.sort) || 'best';
+    const mode = ui && ui.mode === 'uber' ? 'uber' : 'normal';
+    const other = mode === 'uber' ? 'normal' : 'uber';
+    const MODE_LABEL = { normal: 'Normal', uber: 'Uber' };
+    const profit = r => (r[mode] ? r[mode].netEv : null);
+    const entryOf = r => (r[mode] ? r[mode].entryCost : null);
+    const sort = ui && ['name', 'entry', 'profit'].includes(ui.sort) ? ui.sort : 'profit';
     const dir = (ui && ui.dir) || -1;
-    const keyOf = r => (sort === 'name' ? r.boss.label : sort === 'best' ? best(r) : (profit(r, sort) ?? -Infinity));
+    // Bosses without this version always sink to the bottom, whatever the sort.
     const sorted = bossResults.map((r, i) => ({ ...r, i })).sort((a, b) => {
-      const ka = keyOf(a), kb = keyOf(b);
-      if (sort === 'name') return dir * String(ka).localeCompare(String(kb));
-      return dir * (ka - kb) || a.boss.label.localeCompare(b.boss.label);
+      const ha = a[mode] ? 0 : 1, hb = b[mode] ? 0 : 1;
+      if (ha !== hb) return ha - hb;
+      if (sort === 'name') return dir * a.boss.label.localeCompare(b.boss.label);
+      const k = sort === 'entry' ? entryOf : profit;
+      return dir * ((k(a) ?? -Infinity) - (k(b) ?? -Infinity)) || a.boss.label.localeCompare(b.boss.label);
     });
 
-    // The single most profitable cell in the table gets highlighted.
+    // The most profitable boss in this version gets highlighted.
     let top = null;
     for (const r of bossResults) {
-      for (const v of ['normal', 'uber']) {
-        const p = profit(r, v);
-        if (p != null && p > 0 && (!top || p > top.p)) top = { r, v, p };
-      }
+      const p = profit(r);
+      if (p != null && p > 0 && (!top || p > top.p)) top = { r, p };
     }
 
-    function cell(r, v) {
-      const res = r[v];
-      if (!res) return '<span class="bc"><span class="sub">\u2014</span></span>';
-      const isTop = top && top.r.boss === r.boss && top.v === v;
+    function cells(r) {
+      const res = r[mode];
+      if (!res) return `<span class="bc be">\u2014</span><span class="bc be">no ${MODE_LABEL[mode]}</span>`;
       const entry = res.entryItems.length ? (res.entryCost > 0 ? fmtC(res.entryCost) : 'no price') : 'free';
-      return `<span class="bc${isTop ? ' top' : ''}">${signed(res.netEv)}`
-        + `<span class="be">entry ${entry}</span></span>`;
+      const isTop = top && top.r.boss === r.boss;
+      return `<span class="bc bent num">${entry}</span>`
+        + `<span class="bc${isTop ? ' top' : ''}">${signed(res.netEv)}</span>`;
     }
     function sortBtn(key, label, cls) {
       const on = sort === key;
       const arrow = on ? (dir < 0 ? ' \u25BE' : ' \u25B4') : '';
-      const how = key === 'name' ? 'by name' : `by ${label.toLowerCase()} profit`;
+      const how = key === 'name' ? 'by name' : key === 'entry' ? 'by entry cost' : 'by profit';
       return `<button type="button" class="bsort${cls ? ' ' + cls : ''}${on ? ' on' : ''}" data-sort="${key}" aria-pressed="${on}" title="Sort ${how}">${label}${arrow}</button>`;
+    }
+    function modeBtn(v) {
+      const on = v === mode;
+      return `<button type="button" class="bmode${on ? ' on' : ''}" data-mode="${v}" aria-pressed="${on}">${MODE_LABEL[v]}</button>`;
     }
 
     const rows = sorted.map(r => {
-      const { boss, normal, uber, i } = r;
+      const { boss, i } = r;
+      const res = r[mode];
       const open = ui && ui.open === boss.id;
-      const hasEntry = (normal && normal.entryItems.length) || (uber && uber.entryItems.length);
-      const addDrops = (normal || uber)?.additionalDrops || [];
-      const altDrops = normal && uber ? uber.additionalDrops || [] : [];
-      return `<div class="bitem${open ? ' open' : ''}">`
+      const addDrops = res ? res.additionalDrops || [] : [];
+      const body = res
+        ? (res.entryItems.length ? '<div class="blabel">Entry cost</div>' + entryHtml(res) : '')
+          + '<div class="blabel">Unique drop \u00b7 one per kill</div>'
+          + dropsHtml(res)
+          + (addDrops.length
+            ? '<div class="blabel">Bonus drops</div>'
+              + addDrops.map(d => dropRow(d, 'Bonus drop \u2014 rolled separately from the unique.')).join('')
+            : '')
+          + '<div class="note">Prices are for identified items; unidentified ones often sell for more.</div>'
+        : `<div class="sub">${escHtml(boss.label)} has no ${MODE_LABEL[mode]} version. Switch to ${MODE_LABEL[other]} to see it.</div>`;
+      return `<div class="bitem${open ? ' open' : ''}${res ? '' : ' none'}">`
         + `<button type="button" class="brow" data-boss="${escHtml(boss.id)}" aria-expanded="${open}" aria-controls="bd-${i}">`
         + '<span class="chev" aria-hidden="true">\u25B8</span>'
         + `<span class="bname">${escHtml(boss.label)}</span>`
-        + cell(r, 'normal') + cell(r, 'uber')
+        + cells(r)
         + '</button>'
-        + `<div class="bbody" id="bd-${i}"${open ? '' : ' hidden'}>`
-        + '<div class="bcols"><div class="bcol-title">Normal</div><div class="bcol-title">Uber</div></div>'
-        + (hasEntry ? '<div class="blabel">Entry cost</div><div class="bcols">' + entryHtml(normal) + entryHtml(uber) + '</div>' : '')
-        + '<div class="blabel">Unique drop \u00b7 one per kill</div>'
-        + '<div class="bcols">' + dropsHtml(normal) + dropsHtml(uber) + '</div>'
-        + (addDrops.length
-          ? '<div class="blabel">Bonus drops <span class="sub">normal and uber</span></div>'
-            + addDrops.map((d, k) => dropRow(d, 'Bonus drop \u2014 rolled separately from the unique.', altDrops[k])).join('')
-          : '')
-        + '<div class="note">Prices are for identified items; unidentified ones often sell for more.</div>'
-        + '</div></div>';
+        + `<div class="bbody" id="bd-${i}"${open ? '' : ' hidden'}>` + body + '</div></div>';
     }).join('');
 
-    return '<div class="sec full"><div class="sub">Profit per kill, after the entry cost. Click a boss to see its drops.</div></div>'
+    return '<div class="sec full bintro">'
+      + '<div class="bmodes" role="group" aria-label="Boss version">' + modeBtn('normal') + modeBtn('uber') + '</div>'
+      + '<div class="sub">Profit per kill, after the entry cost. Click a boss to see its drops.</div></div>'
       + '<div class="sec full btbl">'
-      + '<div class="bhead">' + sortBtn('name', 'Boss', 'bh-name') + sortBtn('normal', 'Normal') + sortBtn('uber', 'Uber') + '</div>'
+      + '<div class="bhead">' + sortBtn('name', 'Boss', 'bh-name') + sortBtn('entry', 'Entry') + sortBtn('profit', 'Profit') + '</div>'
       + rows
       + '</div>';
   }
@@ -1080,7 +1088,7 @@
     let gemView = null; // { results, gcp } of the last Gems render
     let selectedColour = null;
     let bossView = null; // results of the last Bosses load
-    const bossUi = { sort: 'best', dir: -1, open: null };
+    const bossUi = { mode: 'normal', sort: 'profit', dir: -1, open: null };
 
     function updateLeagueBadge() {
       const badge = shadow.getElementById('league-badge');
@@ -1123,6 +1131,13 @@
           if (bossUi.sort === key) bossUi.dir = -bossUi.dir;
           else { bossUi.sort = key; bossUi.dir = key === 'name' ? 1 : -1; }
           renderBosses(`.bsort[data-sort="${key}"]`);
+        });
+      });
+      body.querySelectorAll('.bmode[data-mode]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          if (bossUi.mode === btn.dataset.mode) return;
+          bossUi.mode = btn.dataset.mode;
+          renderBosses(`.bmode[data-mode="${bossUi.mode}"]`);
         });
       });
       // Accordion: one boss open at a time, toggled in place (no re-render).

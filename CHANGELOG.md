@@ -3,7 +3,7 @@
 ## [Unreleased]
 
 ### Changed
-- **Bosses tab** — one compact table, one row per boss: profit per kill for normal and uber with the entry cost underneath, most profitable first, the best cell highlighted. Click a column header to sort; click a boss to open its drops (one at a time)
+- **Bosses tab** — a Normal / Uber switch on top, then one compact table, one row per boss: entry cost and profit per kill for the chosen version, most profitable first, the best one highlighted. Click a column header to sort; click a boss to open its drops (one at a time)
 - **Astrolabes tab hidden** — astrolabe swap chances are unknown (the maths used a uniform guess), so the tab is gone and the Astrolabes page shows no panel for now
 - **Forbidden tab** — now shows what an unidentified Flame or Flesh is worth, as two rows: "From a normal boss" and "From an Uber boss". The 7 passives once called "not obtainable" (Nine Lives, Unleashed Potential and others) do drop, but only from Uber Exarch (Flame) or Uber Eater (Flesh). The typical value (median) comes first, then the average, cheapest and priciest. Every passive is treated as equally likely, so these are estimates. Reliquarian passives are left out
 - **Bosses: Forbidden Flame/Flesh drops** are priced from that estimate: the normal-pool average for normal kills and the full-pool average for Uber kills, instead of poe.ninja's mixed catch-all line. They are marked "est."
