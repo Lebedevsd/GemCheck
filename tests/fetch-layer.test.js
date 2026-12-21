@@ -171,6 +171,41 @@ test('unknown request league falls back to the page league', async () => {
   assert.equal((await ctx.fetchItems('covens', 'SkillGem')).lines[0].name, 'm');
 });
 
+test('mixed-case page URL: intercept satisfies the SkillGem wait', async () => {
+  const { ctx, post } = load({ fetch: emptyGems, pathname: '/poe1/economy/Covens/skill-gems' });
+  ctx.INTERCEPT_TIMEOUT = 2000;
+  const p = ctx.fetchItems('Covens', 'SkillGem'); // index-state loads, maps Covens → covens
+  setTimeout(() => post({ __gc: true, url: gemUrl('Covens'), data: { lines: [{ name: 'mixed' }] } }), 30);
+  assert.equal((await p).lines[0].name, 'mixed');
+});
+
+// ── timeouts ─────────────────────────────────────────────────────────────
+test('a stalled request times out, tries the next variant, and is not shared forever', async () => {
+  let stall = true;
+  const signals = [];
+  const { ctx, fetchCalls } = load({ fetch: (url, init) => {
+    if (url.includes('type=ForbiddenJewel') && stall) { signals.push(init.signal); return new Promise(() => {}); }
+    return fixtureFetch(url);
+  } });
+  ctx.FETCH_TIMEOUT = 20;
+  const t0 = Date.now();
+  await assert.rejects(ctx.fetchStash('covens', 'ForbiddenJewel'), /No stash data for ForbiddenJewel/);
+  assert.ok(Date.now() - t0 < 1000);
+  assert.ok(signals.length >= 1 && signals.every(s => s.aborted), 'every stalled attempt aborted');
+  assert.equal(calls(fetchCalls, 'ForbiddenJewel'), signals.length); // all variants tried
+  stall = false;
+  assert.ok((await ctx.fetchStash('covens', 'ForbiddenJewel')).lines.length > 0);
+});
+
+test('SkillGem intercept wait is unaffected by the fetch timeout', async () => {
+  const { ctx, post } = load({ fetch: url => url.includes('type=SkillGem') ? new Promise(() => {}) : fixtureFetch(url) });
+  ctx.FETCH_TIMEOUT = 10;
+  ctx.INTERCEPT_TIMEOUT = 2000;
+  const p = ctx.fetchItems('covens', 'SkillGem');
+  setTimeout(() => post({ __gc: true, url: gemUrl('Covens'), data: { lines: [{ name: 'late' }] } }), 80);
+  assert.equal((await p).lines[0].name, 'late');
+});
+
 // ── logging ──────────────────────────────────────────────────────────────
 function recorder() {
   const logs = [];

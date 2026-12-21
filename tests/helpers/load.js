@@ -49,7 +49,7 @@ function load(opts = {}) {
     window, location,
     console: opts.console || (opts.verbose ? console : quiet),
     fetch: async (url, init) => { fetchCalls.push(url); return impl(url, init); },
-    setTimeout, clearTimeout, Promise, Date, Math, JSON,
+    setTimeout, clearTimeout, AbortController, Promise, Date, Math, JSON,
   };
   if (opts.localStorage) ctx.localStorage = opts.localStorage;
   vm.createContext(ctx);

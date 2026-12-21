@@ -25,6 +25,7 @@ var STASH_API    = 'https://poe.ninja/poe1/api/economy/stash/current/item/overvi
 var INDEX_STATE_API = 'https://poe.ninja/poe1/api/data/index-state';
 var CACHE_TTL = 10 * 60 * 1000;
 var INTERCEPT_TIMEOUT = 8000;
+var FETCH_TIMEOUT = 20000; // per URL attempt, so a pending cache entry always settles
 
 // One cache for every response: key → { data, at, league, pending }.
 // While a request is in flight `pending` holds its Promise, so concurrent
@@ -92,7 +93,11 @@ window.addEventListener('message', function (e) {
   const lm = url.match(/[?&]league=([^&]+)/);
   let reqLeague = null;
   if (lm) { try { reqLeague = decodeURIComponent(lm[1].replace(/\+/g, ' ')); } catch (err) { /* malformed */ } }
-  const league = (reqLeague && _leagueSlugFor(reqLeague)) || leagueFromUrl();
+  // Same league as the page (any case) → keep the page's spelling, which
+  // is what cache keys and waiters use.
+  const page = leagueFromUrl();
+  const mapped = reqLeague && _leagueSlugFor(reqLeague);
+  const league = mapped && mapped.toLowerCase() !== page.toLowerCase() ? mapped : page;
   const now    = Date.now();
   const m = url.match(/[?&]type=([^&]+)/);
   if (url.indexOf('exchange/current/overview') !== -1) {
@@ -187,6 +192,21 @@ async function _leagueVariants(league) {
   return names;
 }
 
+// fetch + json with a deadline; rejects (and aborts) after FETCH_TIMEOUT.
+function _getJson(url) {
+  const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+  let timer;
+  const work = (async () => {
+    const r = await fetch(url, { credentials: 'include', signal: ctl ? ctl.signal : undefined });
+    return { r, data: r.ok ? await r.json() : null };
+  })();
+  const deadline = new Promise((_, rej) => {
+    timer = setTimeout(() => { if (ctl) ctl.abort(); rej(new Error(`timed out after ${FETCH_TIMEOUT} ms`)); }, FETCH_TIMEOUT);
+  });
+  work.catch(() => {}); // a late failure after the deadline is not unhandled
+  return Promise.race([work, deadline]).finally(() => clearTimeout(timer));
+}
+
 // Tries `api` for every league-name variant in order and returns the first
 // response with lines, or null if none had any.
 async function _fetchFirst(api, league, type) {
@@ -194,9 +214,8 @@ async function _fetchFirst(api, league, type) {
     const url = `${api}?league=${encodeURIComponent(name)}&type=${type}`;
     debugLog('trying:', url);
     try {
-      const r = await fetch(url, { credentials: 'include' });
+      const { r, data } = await _getJson(url);
       if (!r.ok) { console.warn('[GemCheck]', url, '→ HTTP', r.status); continue; }
-      const data = await r.json();
       const n = (data.lines || []).length;
       debugLog(url, '→ lines:', n);
       if (n > 0) return data;
