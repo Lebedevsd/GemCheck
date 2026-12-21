@@ -23,6 +23,7 @@
 - **Keyboard shortcuts** — ←/→ switch tabs, R refreshes, Esc minimises (when the panel has focus)
 - **Content scripts** now match all poe.ninja pages so in-site navigation works; the panel is still only shown on supported pages
 - **Tests** — `node --test` suite (`npm test`) and a local preview server (`scripts/preview_server.py`)
+- **Store screenshots and unpacked build** — `make store-shots` renders 1280×800 store images from the preview; `make unpacked` copies the extension into `.outputs/gemcheck` for Load unpacked
 
 ### Data
 - **Gem pool updated** — 202 transfigured gems (39 r / 75 g / 88 b, was 197). New: Divine Blast of Radiance, Holy Hammers of Spirals, Holy Sweep of Hammerfalls, Reap of Butchery, Fireball of Radiation. Base colour table: 286 gems (marks, Battlemage's/General's Cry, Arcane Link, Mana-Infused Staff added; Dark Pact → Dark Bargain)

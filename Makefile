@@ -1,4 +1,4 @@
-.PHONY: pack pack-firefox deploy fetch update check-gems check-api release screenshot clean version
+.PHONY: unpacked store-shots pack pack-firefox deploy fetch update check-gems check-api release screenshot clean version
 
 # Build distributable zip (Chrome)
 pack:
@@ -43,3 +43,11 @@ screenshot:
 
 clean:
 	rm -f gemcheck.zip gemcheck_firefox.zip
+
+# Unpacked build for chrome://extensions → Load unpacked (.outputs/gemcheck)
+unpacked:
+	python3 scripts/unpacked.py
+
+# Store screenshots (1280x800) from the local preview, into assets/store/
+store-shots:
+	python3 scripts/store_shots.py

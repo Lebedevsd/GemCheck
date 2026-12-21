@@ -128,6 +128,8 @@ make check-gems # exit 1 if src/data.js is out of date with RePoE (no writes)
 make check-api  # hit every poe.ninja endpoint the extension uses
 make pack       # build gemcheck.zip ready for the Chrome Web Store
 make release    # update + pack in one shot (new league? run this)
+make unpacked   # copy the extension into .outputs/gemcheck for Load unpacked
+make store-shots # render 1280x800 store screenshots into assets/store/ (headless Chrome)
 make screenshot # generate assets/screenshot_store.png from newest PNG in root
 make version    # print current version
 make clean      # remove gemcheck.zip

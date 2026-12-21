@@ -72,3 +72,13 @@ Vaal); the panel remembers your theme, position, size and settings.
   • GemCheck only runs on poe.ninja. It collects nothing and sends
     nothing anywhere.
 ```
+
+---
+
+## Screenshots
+*(1280×800, regenerate with `make store-shots`)*
+
+1. `assets/store/1-gems.png` — Divine Font: which colour to roll (Exalted theme)
+2. `assets/store/2-catalysts.png` — Harvest: swap or keep, per catalyst (Vaal theme)
+3. `assets/store/3-bosses.png` — Bosses: profit per kill
+4. `assets/store/4-forbidden.png` — Forbidden jewels: average price in divines
