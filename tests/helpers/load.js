@@ -1,10 +1,19 @@
 'use strict';
-// Loads src/data.js + src/loader.js into a vm context with minimal browser stubs.
+// Loads the content scripts of manifest.json (in manifest order) into one vm
+// context with minimal browser stubs. The entry src/content.js (DOM, window
+// listeners, navigation) is never run: every other file only fills globals
+// and GC.*, so the tab registry and HTML builders come from GC directly.
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
 const ROOT = path.join(__dirname, '..', '..');
+const ENTRY = 'src/content.js';
+// The isolated-world content scripts, in the order the browser injects them.
+const MANIFEST_JS = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'))
+  .content_scripts.find(cs => !cs.world).js;
+// Everything but the entry: data globals, loader globals, GC.* UI modules.
+const MODULES = MANIFEST_JS.filter(f => f !== ENTRY);
 const FIXTURES = path.join(ROOT, 'tests', 'fixtures', 'covens');
 
 function fixture(name) {
@@ -31,7 +40,11 @@ function fixtureFetch(url) {
 /**
  * opts.pathname  – location.pathname (default covens skill-gems page)
  * opts.fetch     – async (url, init) => response; default serves fixtures
- * Returns { ctx, run(code), fetchCalls, listeners, post(data) }
+ * opts.console   – console stub (default silent; opts.verbose → real console)
+ * opts.localStorage – page localStorage stub (default: absent, as in a sandbox)
+ * Returns { ctx, run(code), fetchCalls, listeners, post(data), GC }
+ *   GC – the shared UI namespace (GC.format, GC.styles, GC.prefs, GC.html,
+ *        GC.tabs, GC.tabHtml, GC.registry, GC.panel)
  */
 function load(opts = {}) {
   const fetchCalls = [];
@@ -45,12 +58,13 @@ function load(opts = {}) {
   const quiet = { log() {}, warn() {}, error() {}, info() {} };
   const ctx = {
     window, location,
-    console: opts.verbose ? console : quiet,
+    console: opts.console || (opts.verbose ? console : quiet),
     fetch: async (url, init) => { fetchCalls.push(url); return impl(url, init); },
-    setTimeout, clearTimeout, Promise, Date, Math, JSON,
+    setTimeout, clearTimeout, AbortController, Promise, Date, Math, JSON,
   };
+  if (opts.localStorage) ctx.localStorage = opts.localStorage;
   vm.createContext(ctx);
-  for (const f of ['src/data.js', 'src/loader.js']) {
+  for (const f of MODULES) {
     vm.runInContext(fs.readFileSync(path.join(ROOT, f), 'utf8'), ctx, { filename: f });
   }
   const run = code => vm.runInContext(code, ctx);
@@ -59,11 +73,11 @@ function load(opts = {}) {
   const post = (data, from = {}) => (listeners.message || []).forEach(fn => fn({
     data, source: 'source' in from ? from.source : window, origin: from.origin || location.origin,
   }));
-  return { ctx, run, fetchCalls, listeners, post, location };
+  return { ctx, run, fetchCalls, listeners, post, location, GC: ctx.GC };
 }
 
 // Plain-JSON copy (objects created inside the vm have foreign prototypes,
 // which breaks assert.deepStrictEqual).
 function plain(v) { return JSON.parse(JSON.stringify(v)); }
 
-module.exports = { load, fixture, fixtureFetch, plain, ROOT };
+module.exports = { load, fixture, fixtureFetch, plain, ROOT, MANIFEST_JS, MODULES, ENTRY };

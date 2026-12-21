@@ -21,8 +21,13 @@ CATEGORIES = [
     "skill-gems", "currency", "essences", "delirium-orbs", "fossils",
     "astrolabes", "forbidden-jewels", "fragments", "invitations",
 ]
-SCRIPTS = ["/preview/shim.js", "/src/interceptor.js", "/src/data.js",
-           "/src/loader.js", "/src/content.js"]
+SCRIPTS = ["/preview/shim.js", "/src/interceptor.js", "/src/gen/gems.js",
+           "/src/data.js", "/src/loader.js",
+           "/src/ui/format.js", "/src/ui/prefs.js", "/src/ui/styles.js",
+           "/src/ui/html.js", "/src/ui/tabs/gems.js", "/src/ui/tabs/harvest.js",
+           "/src/ui/tabs/fjewels.js", "/src/ui/tabs/bosses.js",
+           "/src/ui/registry.js", "/src/ui/panel.js",
+           "/src/content.js"]
 STATIC_DIRS = ("src", "preview", "assets")
 MIME = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
         ".png": "image/png", ".json": "application/json; charset=utf-8",

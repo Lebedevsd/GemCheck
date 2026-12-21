@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Tests and lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+      - run: npm test
+      - run: npm run lint
+
+  firefox:
+    name: Firefox package (web-ext lint)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24
+
+      - name: Build gemcheck_firefox.zip
+        run: python3 scripts/pack.py --firefox
+
+      - name: web-ext lint
+        run: |
+          mkdir -p .outputs/firefox
+          unzip -q gemcheck_firefox.zip -d .outputs/firefox
+          npx --yes web-ext@10.10.0 lint --source-dir .outputs/firefox
+
+  gems:
+    name: Gem tables up to date (RePoE)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: update_gems.py --check
+        run: python3 scripts/update_gems.py --check

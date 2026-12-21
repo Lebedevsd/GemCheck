@@ -12,6 +12,11 @@
 ### Fixed
 - **Boss drop prices** — uniques were priced from whichever poe.ninja line came first, which could be a 5- or 6-link copy (e.g. Voidforge 6L at 1388c instead of 1176c). Now the plain line is used (no links, no variant; the most listed one if there are several, else the cheapest). The old "unidentified price" guess, which wasn't one, is removed
 
+### Internal
+- **UI split, step 2** — the rest of `src/content.js` moved into `src/ui/`: shared markup helpers (`html.js`, `GC.html`), one file per tab with its HTML builders and registry entry (`tabs/gems.js`, `tabs/harvest.js`, `tabs/fjewels.js`, `tabs/bosses.js`, registering into `GC.tabs` / `GC.tabHtml`), the tab registry and `tabFromUrl` (`registry.js`, `GC.registry`) and the panel (`panel.js`, `GC.panel`). `content.js` is now only the entry: SPA navigation and the initial load. The manifest order is the dependency order. The `__GC_TEST__` hook is gone: tests read the registry and builders from `GC`. No behaviour change
+- **UI split, step 1** — the pure formatters, the preferences store and the panel CSS moved out of `src/content.js` into `src/ui/format.js`, `src/ui/prefs.js` and `src/ui/styles.js`. No bundler: they are loaded as content scripts before `content.js` and share one namespace object, `GC` (`GC.format`, `GC.prefs`, `GC.styles`), instead of new globals. Tests load the content scripts in manifest order and read `GC.*`; a new test keeps `scripts/pack.py` and the preview server in step with the manifest. No behaviour change
+- **Generated gem data in its own file** — `GEM_COLORS` and `TRANSFIG_GEMS` moved from `src/data.js` to the fully generated `src/gen/gems.js` (loaded first). `scripts/update_gems.py` rewrites that file whole instead of splicing blocks into `data.js`, and `--check` also fails on hand edits. The unused `data/gem_colors*.json` copies are gone
+
 ## [1.3.0] – 2026-12-21
 
 ### Fixed

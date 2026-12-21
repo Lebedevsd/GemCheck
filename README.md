@@ -126,16 +126,20 @@ The panel appears automatically on the relevant poe.ninja pages.
 
 ```bash
 make fetch      # dry run: download RePoE, print the gem-table diff, write nothing
-make update     # rewrite data/gem_colors*.json and the gem tables in src/data.js
-make check-gems # exit 1 if src/data.js is out of date with RePoE (no writes)
+make update     # regenerate src/gen/gems.js (gem colours + transfigured pool)
+make check-gems # exit 1 if src/gen/gems.js is out of date with RePoE (no writes)
 make check-api  # hit every poe.ninja endpoint the extension uses
-make pack       # build gemcheck.zip ready for the Chrome Web Store
+make pack       # build gemcheck.zip ready for the Chrome Web Store (scripts/pack.py)
+make pack-firefox # build gemcheck_firefox.zip (scripts/pack.py --firefox)
+make test       # unit tests (run `npm ci` once first)
+make lint       # ESLint over src/ and tests/
+npm run test:update # rewrite tests/snapshots/*.html after an intended panel change
 make release    # update + pack in one shot (new league? run this)
 make unpacked   # copy the extension into .outputs/gemcheck for Load unpacked
 make store-shots # render 1280x800 store screenshots into assets/store/ (headless Chrome)
 make screenshot # generate assets/screenshot_store.png from newest PNG in root
 make version    # print current version
-make clean      # remove gemcheck.zip
+make clean      # remove gemcheck.zip and gemcheck_firefox.zip
 ```
 
 `make screenshot` auto-detects the newest `brave_*.png` or `Screenshot*.png` in the project root. To use a specific file:
@@ -143,6 +147,43 @@ make clean      # remove gemcheck.zip
 ```bash
 make screenshot SRC=path/to/file.png
 ```
+
+### Code layout
+
+No bundler: the content scripts are classic scripts that the browser injects in
+`manifest.json` order into one isolated world per frame (shared by all of
+GemCheck's content scripts, invisible to poe.ninja's page).
+
+| File | What it holds |
+| --- | --- |
+| `src/interceptor.js` | page (MAIN) world: copies poe.ninja's own API responses to the content script |
+| `src/gen/gems.js` | generated gem tables (`GEM_COLORS`, `TRANSFIG_GEMS`) |
+| `src/data.js` | hand-maintained tables (Harvest, bosses, colours) |
+| `src/loader.js` | league lookup, fetch + cache, `process*` maths |
+| `src/ui/format.js` | `GC.format` — pure formatters (`fmtC`, `tradeUrl`, `escHtml`, …) |
+| `src/ui/prefs.js` | `GC.prefs` — panel preferences in `chrome.storage.local` |
+| `src/ui/styles.js` | `GC.styles` — the panel CSS and theme names |
+| `src/ui/html.js` | `GC.html` — markup helpers shared by the tabs (`icon`, `nameCell`, `colourStyle`, …) |
+| `src/ui/tabs/gems.js` | Gems tab: HTML builders + registry entry (`GC.tabs.gems`) |
+| `src/ui/tabs/harvest.js` | Catalysts, Essences, Delirium Orbs tabs (`GC.tabs.catalysts`, …) |
+| `src/ui/tabs/fjewels.js` | Forbidden tab (`GC.tabs.fjewels`) |
+| `src/ui/tabs/bosses.js` | Bosses tab (`GC.tabs.bosses`) |
+| `src/ui/registry.js` | `GC.registry` — tabs in tab-bar order, `tabFromUrl` |
+| `src/ui/panel.js` | `GC.panel` — the Shadow-DOM panel: build, drag/resize, prefs, tab loading |
+| `src/content.js` | entry: SPA navigation and the initial `GC.panel.init()` |
+
+`gen/gems.js`, `data.js` and `loader.js` declare plain globals. The `src/ui/`
+files add none: each is an IIFE that fills keys of a single namespace
+object, `(function (GC) { … GC.format = {…}; })(globalThis.GC = globalThis.GC || {})`,
+and reads the keys of the files before it when it loads, so the manifest
+order is the dependency order (tabs → registry → panel → entry). A tab file
+puts its registry entry in `GC.tabs.<id>` and its HTML builders in
+`GC.tabHtml`. Only the entry `src/content.js` touches the page when it loads.
+Tests load every content script except the entry into a `vm` context in
+manifest order and read `GC.*` (`tests/helpers/load.js`).
+A new file goes into `manifest.json`, `scripts/pack.py` `FILES`,
+`scripts/preview_server.py` `SCRIPTS` and `eslint.config.js`;
+`tests/file-lists.test.js` fails if the first three disagree.
 
 ### Loading in Chrome for testing
 
@@ -157,13 +198,21 @@ make screenshot SRC=path/to/file.png
 make release
 ```
 
-`scripts/update_gems.py` downloads the [RePoE](https://repoe-fork.github.io/) gem export (~40 MB; use `--repoe FILE` for a local copy), prints a diff against `src/data.js`, cross-checks the transfigured pool against poe.ninja (`--ninja`, warnings only), then rewrites `data/gem_colors.json`, `data/gem_colors_transfigured.json` and the `GEM_COLORS` / `TRANSFIG_GEMS` blocks in `src/data.js`. It refuses to write if any colour comes back with fewer than 20 gems.
+`scripts/update_gems.py` downloads the [RePoE](https://repoe-fork.github.io/) gem export (~40 MB; use `--repoe FILE` for a local copy), prints a diff against `src/gen/gems.js`, cross-checks the transfigured pool against poe.ninja (`--ninja`, warnings only), then rewrites `src/gen/gems.js` (`GEM_COLORS` / `TRANSFIG_GEMS`) as a whole. That file is fully generated — don't edit it by hand (`--check` fails if it differs from the generator output); hand-maintained tables live in `src/data.js`. It refuses to write if any colour comes back with fewer than 20 gems.
 
 RePoE mirrors the game files, so a few gems need manual curation: the `EXCLUDE` / `FORCE_INCLUDE` lists at the top of the script hold gems that are in the files but not in the game (and the other way round). Review them every league.
 
+### Panel snapshots
+
+`tests/render-snapshots.test.js` renders every tab from the Covens fixtures in `tests/fixtures/covens/` (no network) and compares the HTML with `tests/snapshots/*.html`. If you changed the panel on purpose, run `npm run test:update` (or `UPDATE_SNAPSHOTS=1 npm test`) and review the snapshot diff in the PR.
+
+### CI
+
+`.github/workflows/ci.yml` runs on every pull request and push to `main`: `npm test` + `npm run lint`, `web-ext lint` on the Firefox package, and `update_gems.py --check`. The release workflow runs the tests before packing.
+
 ### API health check
 
-`.github/workflows/api-health.yml` runs daily: `scripts/check_api.py` checks every poe.ninja endpoint for the current softcore challenge league (auto-detected from poe.ninja's `index-state`; set `LEAGUE` to override), then `update_gems.py --check` fails if the gem pool in RePoE no longer matches `src/data.js`. Failures are sent to Telegram.
+`.github/workflows/api-health.yml` runs daily: `scripts/check_api.py` checks every poe.ninja endpoint for the current softcore challenge league (auto-detected from poe.ninja's `index-state`; set `LEAGUE` to override), then `update_gems.py --check` fails if the gem pool in RePoE no longer matches `src/gen/gems.js`. Failures are sent to Telegram.
 
 > **Note:** GitHub disables scheduled workflows after 60 days without repository activity. After a quiet period, re-enable the workflow under **Actions → API Health Check** (or push a commit).
 

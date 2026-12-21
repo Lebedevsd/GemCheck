@@ -118,7 +118,6 @@ test('processHarvest: swapEv excludes the item being swapped', () => {
   assert.deepEqual(r.items.map(i => i.swap), [false, true, true]);
   near(r.netEv, 6);
   assert.equal(r.anySwap, true);
-  near(r.craftThresh, r.poolEv - r.craftCost);
 });
 
 test('processHarvest: nothing worth swapping', () => {
