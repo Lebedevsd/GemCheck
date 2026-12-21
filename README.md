@@ -163,13 +163,24 @@ GemCheck's content scripts, invisible to poe.ninja's page).
 | `src/ui/format.js` | `GC.format` — pure formatters (`fmtC`, `tradeUrl`, `escHtml`, …) |
 | `src/ui/prefs.js` | `GC.prefs` — panel preferences in `chrome.storage.local` |
 | `src/ui/styles.js` | `GC.styles` — the panel CSS and theme names |
-| `src/content.js` | tab registry, HTML builders, panel, SPA navigation |
+| `src/ui/html.js` | `GC.html` — markup helpers shared by the tabs (`icon`, `nameCell`, `colourStyle`, …) |
+| `src/ui/tabs/gems.js` | Gems tab: HTML builders + registry entry (`GC.tabs.gems`) |
+| `src/ui/tabs/harvest.js` | Catalysts, Essences, Delirium Orbs tabs (`GC.tabs.catalysts`, …) |
+| `src/ui/tabs/fjewels.js` | Forbidden tab (`GC.tabs.fjewels`) |
+| `src/ui/tabs/bosses.js` | Bosses tab (`GC.tabs.bosses`) |
+| `src/ui/registry.js` | `GC.registry` — tabs in tab-bar order, `tabFromUrl` |
+| `src/ui/panel.js` | `GC.panel` — the Shadow-DOM panel: build, drag/resize, prefs, tab loading |
+| `src/content.js` | entry: SPA navigation and the initial `GC.panel.init()` |
 
 `gen/gems.js`, `data.js` and `loader.js` declare plain globals. The `src/ui/`
-files add none: each is an IIFE that fills one key of a single namespace
-object, `(function (GC) { … GC.format = {…}; })(globalThis.GC = globalThis.GC || {})`.
-Tests load every content script except the entry `src/content.js` into a
-`vm` context in manifest order and read `GC.*` (`tests/helpers/load.js`).
+files add none: each is an IIFE that fills keys of a single namespace
+object, `(function (GC) { … GC.format = {…}; })(globalThis.GC = globalThis.GC || {})`,
+and reads the keys of the files before it when it loads, so the manifest
+order is the dependency order (tabs → registry → panel → entry). A tab file
+puts its registry entry in `GC.tabs.<id>` and its HTML builders in
+`GC.tabHtml`. Only the entry `src/content.js` touches the page when it loads.
+Tests load every content script except the entry into a `vm` context in
+manifest order and read `GC.*` (`tests/helpers/load.js`).
 A new file goes into `manifest.json`, `scripts/pack.py` `FILES`,
 `scripts/preview_server.py` `SCRIPTS` and `eslint.config.js`;
 `tests/file-lists.test.js` fails if the first three disagree.
