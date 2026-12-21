@@ -31,6 +31,8 @@ function fixtureFetch(url) {
 /**
  * opts.pathname  – location.pathname (default covens skill-gems page)
  * opts.fetch     – async (url, init) => response; default serves fixtures
+ * opts.console   – console stub (default silent; opts.verbose → real console)
+ * opts.localStorage – page localStorage stub (default: absent, as in a sandbox)
  * Returns { ctx, run(code), fetchCalls, listeners, post(data) }
  */
 function load(opts = {}) {
@@ -45,10 +47,11 @@ function load(opts = {}) {
   const quiet = { log() {}, warn() {}, error() {}, info() {} };
   const ctx = {
     window, location,
-    console: opts.verbose ? console : quiet,
+    console: opts.console || (opts.verbose ? console : quiet),
     fetch: async (url, init) => { fetchCalls.push(url); return impl(url, init); },
     setTimeout, clearTimeout, Promise, Date, Math, JSON,
   };
+  if (opts.localStorage) ctx.localStorage = opts.localStorage;
   vm.createContext(ctx);
   for (const f of ['src/data.js', 'src/loader.js']) {
     vm.runInContext(fs.readFileSync(path.join(ROOT, f), 'utf8'), ctx, { filename: f });

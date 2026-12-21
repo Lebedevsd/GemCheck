@@ -14,16 +14,60 @@ function getColor(baseName) {
 // Listings below this count are flagged as low-liquidity (price is unreliable).
 var LOW_LISTING = 5;
 
+// Verbose tracing, off by default. Enable from the page console with
+// localStorage.gemcheckDebug = '1' and reload (read only, never written).
+var DEBUG = (() => { try { return localStorage.getItem('gemcheckDebug') === '1'; } catch (e) { return false; } })();
+function debugLog(...args) { if (DEBUG) console.log('[GemCheck]', ...args); }
+
 // ─── API ──────────────────────────────────────────────────────────────────
 var EXCHANGE_API = 'https://poe.ninja/poe1/api/economy/exchange/current/overview';
 var STASH_API    = 'https://poe.ninja/poe1/api/economy/stash/current/item/overview';
 var INDEX_STATE_API = 'https://poe.ninja/poe1/api/data/index-state';
-var _caches = {}, _cacheTimes = {}, _cacheLeagues = {};
 var CACHE_TTL = 10 * 60 * 1000;
 var INTERCEPT_TIMEOUT = 8000;
 
+// One cache for every response: key → { data, at, league, pending }.
+// While a request is in flight `pending` holds its Promise, so concurrent
+// callers for the same key share one round-trip. A failed or empty request
+// is dropped (the next call retries), and a bust while in flight wins: the
+// late result is returned to its callers but never written back.
+var _cache = new Map();
+
 function _setCache(key, data, league, now) {
-  _caches[key] = data; _cacheTimes[key] = now; _cacheLeagues[key] = league;
+  _cache.set(key, { data, at: now, league, pending: null });
+}
+
+function _cachedData(key, league) {
+  const e = _cache.get(key);
+  return e && !e.pending && e.league === league ? e.data : null;
+}
+
+// Returns the cached or in-flight value for `key`, else starts `load()`.
+// `load` resolves to data, or to null for "nothing" (not cached).
+function _cached(key, league, load) {
+  const now = Date.now();
+  const e = _cache.get(key);
+  if (e && e.league === league) {
+    if (e.pending) return e.pending;
+    if (now - e.at < CACHE_TTL) return Promise.resolve(e.data);
+  }
+  const entry = { data: null, at: now, league, pending: null };
+  const drop = () => { if (_cache.get(key) === entry) _cache.delete(key); };
+  entry.pending = Promise.resolve().then(load).then(data => {
+    if (data == null) drop();
+    else if (_cache.get(key) === entry) { entry.data = data; entry.pending = null; }
+    return data;
+  }, err => { drop(); throw err; });
+  _cache.set(key, entry);
+  return entry.pending;
+}
+
+// API league name (as sent in `league=`) → URL slug used as the cache key.
+// Learned from index-state and from every name _leagueVariants tries, so an
+// intercepted response is filed under the league it was requested for.
+var _slugByName = new Map();
+function _leagueSlugFor(name) {
+  return _slugByName.get(String(name).toLowerCase()) || null;
 }
 
 // Relay messages from src/interceptor.js (MAIN world) into the cache.
@@ -41,9 +85,14 @@ window.addEventListener('message', function (e) {
   // Only PoE1 responses (current /poe1/ paths or legacy /api/data/), never PoE2.
   if (url.indexOf('/poe2/') !== -1) return;
   if (url.indexOf('/poe1/') === -1 && url.indexOf('/api/') === -1) return;
-  console.log('[GemCheck] intercepted:', url, '→ lines:', data && data.lines ? data.lines.length : 'no lines');
+  debugLog('intercepted:', url, '→ lines:', data && data.lines ? data.lines.length : 'no lines');
   if (!data || !data.lines || !data.lines.length) return;
-  const league = leagueFromUrl();
+  // File under the league the page asked for; the page URL is only a
+  // fallback when that name is unknown (or absent).
+  const lm = url.match(/[?&]league=([^&]+)/);
+  let reqLeague = null;
+  if (lm) { try { reqLeague = decodeURIComponent(lm[1].replace(/\+/g, ' ')); } catch (err) { /* malformed */ } }
+  const league = (reqLeague && _leagueSlugFor(reqLeague)) || leagueFromUrl();
   const now    = Date.now();
   const m = url.match(/[?&]type=([^&]+)/);
   if (url.indexOf('exchange/current/overview') !== -1) {
@@ -59,8 +108,8 @@ window.addEventListener('message', function (e) {
 });
 
 function _waitForIntercept(league) {
-  const key = 'SkillGem-' + league;
-  if (_caches[key] && _cacheLeagues[key] === league) return Promise.resolve(_caches[key]);
+  const cached = _cachedData('SkillGem-' + league, league);
+  if (cached) return Promise.resolve(cached);
   let resolveFn, timer;
   const p = new Promise(res => { resolveFn = res; });
   (_interceptWaiters[league] = _interceptWaiters[league] || []).push(resolveFn);
@@ -109,7 +158,9 @@ function _loadLeagueNames() {
         if (!r.ok) throw new Error('HTTP ' + r.status);
         const data = await r.json();
         for (const l of [...(data.oldEconomyLeagues || []), ...(data.economyLeagues || [])]) {
-          if (l && l.url && l.name) map[String(l.url).toLowerCase()] = l.name;
+          if (!l || !l.url || !l.name) continue;
+          map[String(l.url).toLowerCase()] = l.name;
+          _slugByName.set(String(l.name).toLowerCase(), String(l.url).toLowerCase());
         }
       } catch (err) {
         console.warn('[GemCheck] index-state unavailable:', err.message);
@@ -128,46 +179,43 @@ async function resolveLeagueName(slug) {
 
 async function _leagueVariants(league) {
   const resolved = await resolveLeagueName(league);
-  return [...new Set([resolved, normalizeLeague(league), cap(league)])];
+  const names = [...new Set([resolved, normalizeLeague(league), cap(league)])];
+  for (const n of names) {
+    const k = n.toLowerCase();
+    if (!_slugByName.has(k)) _slugByName.set(k, league);
+  }
+  return names;
 }
 
-function _fresh(key, league, now) {
-  return _caches[key] && _cacheLeagues[key] === league && now - (_cacheTimes[key] || 0) < CACHE_TTL;
-}
-
-async function fetchItems(league, type) {
-  const key = `${type}-${league}`;
-  const now = Date.now();
-  if (_fresh(key, league, now)) return _caches[key];
-
-  const variants = (await _leagueVariants(league))
-    .map(name => `${STASH_API}?league=${encodeURIComponent(name)}&type=${type}`);
-
-  for (const url of variants) {
-    console.log('[GemCheck] trying:', url);
+// Tries `api` for every league-name variant in order and returns the first
+// response with lines, or null if none had any.
+async function _fetchFirst(api, league, type) {
+  for (const name of await _leagueVariants(league)) {
+    const url = `${api}?league=${encodeURIComponent(name)}&type=${type}`;
+    debugLog('trying:', url);
     try {
       const r = await fetch(url, { credentials: 'include' });
       if (!r.ok) { console.warn('[GemCheck]', url, '→ HTTP', r.status); continue; }
       const data = await r.json();
-      const lines = data.lines || [];
-      console.log('[GemCheck]', url, '→ lines:', lines.length);
-      if (lines.length > 0) {
-        _setCache(key, data, league, now);
-        return data;
-      }
+      const n = (data.lines || []).length;
+      debugLog(url, '→ lines:', n);
+      if (n > 0) return data;
     } catch (err) {
       console.warn('[GemCheck] fetch error:', url, err.message);
     }
   }
+  return null;
+}
 
-  // For SkillGem: last resort — wait for page intercept (for this league only)
-  if (type === 'SkillGem') {
-    console.log('[GemCheck] all direct attempts empty – waiting for page intercept…');
-    const data = await _waitForIntercept(league);
-    _setCache(key, data, league, Date.now());
-    return data;
-  }
-
+async function fetchItems(league, type) {
+  const data = await _cached(`${type}-${league}`, league, async () => {
+    const direct = await _fetchFirst(STASH_API, league, type);
+    if (direct || type !== 'SkillGem') return direct;
+    // SkillGem last resort: wait for the page's own request (this league only).
+    debugLog('all direct attempts empty – waiting for page intercept…');
+    return _waitForIntercept(league);
+  });
+  if (data) return data;
   throw new Error(`No data returned for ${type} / ${league}`);
 }
 
@@ -185,49 +233,19 @@ async function fetchLifeforce(league) {
 }
 
 async function fetchExchange(league, type) {
-  const key = `exchange-${type}-${league}`;
-  const now = Date.now();
-  if (_fresh(key, league, now)) return _caches[key];
-  const urls = (await _leagueVariants(league))
-    .map(name => `${EXCHANGE_API}?league=${encodeURIComponent(name)}&type=${type}`);
-  for (const url of urls) {
-    console.log('[GemCheck] exchange trying:', url);
-    try {
-      const r = await fetch(url, { credentials: 'include' });
-      if (!r.ok) { console.warn('[GemCheck] exchange', url, '→ HTTP', r.status); continue; }
-      const data = await r.json();
-      if ((data.lines || []).length > 0) {
-        _setCache(key, data, league, now);
-        return data;
-      }
-    } catch (err) { console.warn('[GemCheck] exchange fetch error:', err.message); }
-  }
-
-  // Exchange API unavailable — fall back to itemoverview
+  const data = await _cached(`exchange-${type}-${league}`, league,
+    () => _fetchFirst(EXCHANGE_API, league, type));
+  if (data) return data;
+  // Exchange API unavailable — fall back to itemoverview (not cached here,
+  // so the exchange API is retried on the next call).
   console.warn('[GemCheck] exchange API unavailable, falling back to itemoverview for', type);
   return fetchItems(league, type);
 }
 
 async function fetchStash(league, type) {
-  const key = `stash-${type}-${league}`;
-  const now = Date.now();
-  if (_fresh(key, league, now)) return _caches[key];
-  const urls = (await _leagueVariants(league))
-    .map(name => `${STASH_API}?league=${encodeURIComponent(name)}&type=${type}`);
-  for (const url of urls) {
-    console.log('[GemCheck] stash trying:', url);
-    try {
-      const r = await fetch(url, { credentials: 'include' });
-      console.log('[GemCheck] stash response:', r.status, r.ok);
-      if (!r.ok) continue;
-      const data = await r.json();
-      console.log('[GemCheck] stash lines:', (data.lines || []).length);
-      if ((data.lines || []).length > 0) {
-        _setCache(key, data, league, now);
-        return data;
-      }
-    } catch (err) { console.warn('[GemCheck] stash fetch error:', err.message); }
-  }
+  const data = await _cached(`stash-${type}-${league}`, league,
+    () => _fetchFirst(STASH_API, league, type));
+  if (data) return data;
   throw new Error(`No stash data for ${type} / ${league}`);
 }
 
@@ -302,7 +320,7 @@ async function fetchBossPrices(league) {
     }),
   ]));
   for (const name of allNames) {
-    if (!(name in prices)) console.log('[GemCheck] Boss item not found on poe.ninja:', name);
+    if (!(name in prices)) debugLog('Boss item not found on poe.ninja:', name);
   }
   return { prices, forbidden: forbiddenEstimates(fjRaw) };
 }
@@ -324,23 +342,20 @@ function forbiddenEstimates(raw) {
   return out;
 }
 
-function _dropKey(key) {
-  delete _caches[key]; delete _cacheTimes[key]; delete _cacheLeagues[key];
-}
 
 // Clears every cache style for one type: fetchItems (`<type>-<league>`),
 // fetchExchange (`exchange-<type>-<league>`), fetchStash (`stash-<type>-<league>`).
 // Callers passing an already-prefixed type ('stash-ForbiddenJewel') still work.
 function bustCache(league, type) {
-  _dropKey(`${type}-${league}`);
-  _dropKey(`exchange-${type}-${league}`);
-  _dropKey(`stash-${type}-${league}`);
+  _cache.delete(`${type}-${league}`);
+  _cache.delete(`exchange-${type}-${league}`);
+  _cache.delete(`stash-${type}-${league}`);
 }
 
 // Clears every cached response for a league (used by Refresh).
 function bustLeague(league) {
-  for (const key of Object.keys(_caches)) {
-    if (_cacheLeagues[key] === league) _dropKey(key);
+  for (const [key, e] of [..._cache]) {
+    if (e.league === league) _cache.delete(key);
   }
 }
 
@@ -383,7 +398,7 @@ function processGems(apiData, topN = 5, gemLQ = { level: 1, quality: 0 }) {
       };
     }
   });
-  console.log('[GemCheck] API lines:', lines.length, '| priceMap entries:', Object.keys(priceMap).length);
+  debugLog('API lines:', lines.length, '| priceMap entries:', Object.keys(priceMap).length);
 
   function gemObj(name) {
     const p = priceMap[name];
@@ -627,15 +642,15 @@ function processBoss(boss, version, priceData) {
 
 function processFJewels(apiData) {
   const raw = (apiData.lines || []);
-  console.log('[GemCheck] processFJewels raw lines:', raw.length);
+  debugLog('processFJewels raw lines:', raw.length);
   if (raw.length) {
-    console.log('[GemCheck] sample line:', JSON.stringify(raw[0]));
+    debugLog('sample line:', JSON.stringify(raw[0]));
   }
 
   // Detect field orientation: name=jewel/variant=passive  OR  name=passive/variant=jewel
   const nameIsJewel = raw.some(l => l.name === 'Forbidden Flame' || l.name === 'Forbidden Flesh');
   const variantIsJewel = !nameIsJewel && raw.some(l => l.variant === 'Forbidden Flame' || l.variant === 'Forbidden Flesh');
-  console.log('[GemCheck] nameIsJewel:', nameIsJewel, 'variantIsJewel:', variantIsJewel);
+  debugLog('nameIsJewel:', nameIsJewel, 'variantIsJewel:', variantIsJewel);
 
   // Reliquarian notables can't roll on Forbidden jewels (3.28).
   const lines = raw.filter(l => !l.corrupted && !(l.metadata && l.metadata.ascendancy === 'Reliquarian'));
@@ -666,8 +681,8 @@ function processFJewels(apiData) {
     const normal = all.filter(l => !HIDDEN_ASCENDANCIES.has(getPassive(l)));
     const sorted = [...all].sort((a, b) => (b.divineValue || 0) - (a.divineValue || 0));
     if (sorted.length) {
-      console.log(`[GemCheck] ${jewel} most expensive:`, getPassive(sorted[0]), sorted[0].divineValue + ' div');
-      console.log(`[GemCheck] ${jewel} cheapest:`, getPassive(sorted[sorted.length - 1]), sorted[sorted.length - 1].divineValue + ' div');
+      debugLog(`${jewel} most expensive:`, getPassive(sorted[0]), sorted[0].divineValue + ' div');
+      debugLog(`${jewel} cheapest:`, getPassive(sorted[sorted.length - 1]), sorted[sorted.length - 1].divineValue + ' div');
     }
     return { normal: stats(normal), uber: stats(all) };
   }
