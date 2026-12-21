@@ -3,6 +3,7 @@
   "private": true,
   "scripts": {
     "test": "node --test \"tests/*.test.js\"",
+    "test:update": "node --test tests/render-snapshots.test.js",
     "lint": "eslint ."
   },
   "devDependencies": {

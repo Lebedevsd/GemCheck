@@ -17,7 +17,7 @@ const LOADER_GLOBALS = [
   'normalizeExchangeData', 'processGems', 'processHarvest', 'processEssences',
   'processBoss', 'processFJewels',
 ];
-// Defined only by tests/ui-helpers.test.js (content.js test hook).
+// Defined only by tests/helpers/load.js (content.js test hook).
 const TEST_HOOK = { __GC_TEST__: 'readonly' };
 
 const browser = { ...globals.browser, ...globals.webextensions };

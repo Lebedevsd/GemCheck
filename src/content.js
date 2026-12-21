@@ -115,9 +115,13 @@
   function otherTheme(t) { return t === 'vaal' ? 'exalted' : 'vaal'; }
 
   // Test hook: tests load this file in a vm with __GC_TEST__ defined and get
-  // the pure helpers without touching the DOM.
+  // the pure helpers and HTML builders without touching the DOM. Only
+  // function declarations work here (hoisted); consts below are not yet set.
   if (typeof __GC_TEST__ === 'object' && __GC_TEST__) {
-    Object.assign(__GC_TEST__, { fmtC, fmtSigned, fmtD, fmtTrend, oneIn, shortLifeforce, tradeUrl, ninjaGemUrl, friendlyError, escHtml, otherTheme });
+    Object.assign(__GC_TEST__, {
+      fmtC, fmtSigned, fmtD, fmtTrend, oneIn, shortLifeforce, tradeUrl, ninjaGemUrl, friendlyError, escHtml, otherTheme,
+      renderGemsHtml, renderSpecificHtml, harvestBlockHtml, renderFJewelsHtml, renderBossesHtml,
+    });
     return;
   }
 
