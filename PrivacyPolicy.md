@@ -1,62 +1,94 @@
 # Privacy Policy – GemCheck
 
-**Last updated: 25 February 2026**
+**Last updated: 21 December 2026**
 
 ## Overview
 
-GemCheck is a free, open-source Chrome extension that helps Path of Exile players
-calculate profitable transfigured gems for the Labyrinth Divine Font using live
-pricing data from poe.ninja.
+GemCheck is a free, open-source Chrome extension for Path of Exile players. It
+adds a small panel to poe.ninja that shows whether a gamble pays off (Divine
+Font gems, Harvest swaps, boss kills and similar) using the live prices of the
+league the user is viewing.
 
 ## Data Collection
 
-**GemCheck does not collect, store, transmit, or share any personal data.**
+**GemCheck does not collect, transmit, sell or share any personal or user data.**
 
-There are no user accounts, no analytics, no tracking pixels, and no third-party
-services of any kind embedded in this extension.
+There are no user accounts, no analytics, no tracking pixels and no third-party
+services of any kind built into this extension. Everything the extension
+calculates is calculated locally in the browser.
 
-## What the Extension Does Access
+## What the Extension Accesses
 
 | Data | Purpose | Stored? | Sent anywhere? |
 |------|---------|---------|----------------|
-| Current page URL | Read the Path of Exile league name from the URL path | No | No |
-| poe.ninja public API response | Display gem prices inside the panel | In-memory only, cleared on tab close | No |
+| Current poe.ninja page URL | Know which league and page (Skill Gems, Currency, Essences, etc.) is open | No | No |
+| poe.ninja price data | Show prices and results in the panel | In memory only (about 10 minutes), gone when the tab is closed | No |
+| Panel settings chosen by the user | Remember theme, panel position and size, number of rows, gem level/quality | Yes, in `chrome.storage.local` on the user's device | No |
 
-The extension only activates on `poe.ninja/*/economy/*/skill-gems*` pages —
-the same page the user is already viewing.
+The extension runs only on `https://poe.ninja/*`, the site the user is already
+viewing.
 
 ## Network Requests
 
-The extension makes one type of outbound request:
+GemCheck requests data only from poe.ninja itself, the same site and the same
+kind of requests poe.ninja's own pages make:
 
-- **`poe.ninja/api/data/itemoverview`** — poe.ninja's own public API, called to
-  fetch skill gem prices for the current league. This is the same request
-  poe.ninja's own page makes. No user-identifying data is included in this request.
+- `poe.ninja/poe1/api/economy/stash/current/item/overview` and
+  `poe.ninja/poe1/api/economy/exchange/current/overview` — current prices for
+  the league being viewed.
+- `poe.ninja/poe1/api/data/index-state` — the list of current leagues, used to
+  match the page URL to a league name.
 
-No data is sent to any server owned or operated by GemCheck or its author.
+Because these requests go to the same site, the browser includes the user's
+existing poe.ninja cookies with them, exactly as it does for poe.ninja's own
+page. GemCheck never reads, stores or forwards those cookies.
+
+A small script on the poe.ninja page also observes poe.ninja's own price
+responses and page navigation, so the panel can reuse data the page has already
+loaded. This data is handled the same way as above: used in memory, never sent
+anywhere.
+
+Item icons shown in the panel are loaded from `web.poecdn.com`, Grinding Gear
+Games' image server that poe.ninja itself uses for the same icons.
+
+No data is ever sent to any server owned or operated by GemCheck or its author.
 
 ## Local Storage
 
-GemCheck does not use `localStorage`, `sessionStorage`, `IndexedDB`, cookies,
-or any other persistent storage mechanism. The only state kept is a short-lived
-in-memory price cache (5 minutes) that is discarded when the browser tab is closed.
+GemCheck uses `chrome.storage.local` only to remember the panel settings listed
+above, so the panel looks the same on the next visit. These settings stay on the
+user's device, are not synced and are not sent anywhere. Removing the extension
+deletes them.
+
+GemCheck does not write to poe.ninja's `localStorage`, `sessionStorage`,
+`IndexedDB` or cookies.
 
 ## Permissions
 
-GemCheck uses the `tabs` permission solely to open `https://poe.ninja` in a new
-tab when the user clicks the extension icon. No tab data, browsing history, or
-any other tab information is read or stored.
+- **`storage`** — to keep the panel settings described above.
+- **Access to `https://poe.ninja/*`** — to show the panel on poe.ninja and to
+  read prices from poe.ninja's own API.
+
+Clicking the extension icon opens `https://poe.ninja` in a new tab. This needs no
+extra permission, and no tab data or browsing history is read.
+
+## Links to Other Sites
+
+The panel contains plain links that open in a new tab only when the user clicks
+them:
+
+- item names link to the official Path of Exile trade site
+  (`pathofexile.com/trade`) or to the item's page on poe.ninja;
+- an optional **"Buy me a coffee"** link to
+  [buymeacoffee.com](https://buymeacoffee.com).
+
+GemCheck sends no data to these sites. Their own privacy policies apply if you
+choose to visit them.
 
 ## Third Parties
 
-GemCheck does not share any data with third parties. It has no dependencies on
-advertising networks, analytics services, or external libraries loaded at runtime.
-
-The panel contains an optional **"Buy me a coffee"** link to
-[buymeacoffee.com](https://buymeacoffee.com). Clicking it navigates to that
-external site in a new tab. GemCheck does not transmit any data to that site —
-it is a plain HTML link. buymeacoffee.com's own privacy policy applies if you
-choose to visit it.
+GemCheck does not share any data with third parties. It has no advertising
+networks, analytics services or remotely loaded code.
 
 ## Children's Privacy
 
@@ -64,10 +96,10 @@ GemCheck does not knowingly collect any information from anyone, including minor
 
 ## Changes to This Policy
 
-If this policy ever changes it will be updated in this file with a revised
-"Last updated" date. Since the extension collects no data, no material changes
-are anticipated.
+If this policy changes it will be updated in this file with a revised
+"Last updated" date.
 
 ## Contact
 
-For questions or concerns, open an issue on the GitHub repository.
+For questions or concerns, open an issue on the
+[GitHub repository](https://github.com/Lebedevsd/GemCheck/issues).
