@@ -17,9 +17,9 @@ jobs:
     name: Tests and lint
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4.2.2
+      - uses: actions/checkout@v7.0.1
 
-      - uses: actions/setup-node@v4.4.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -32,9 +32,9 @@ jobs:
     name: Firefox package (web-ext lint)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4.2.2
+      - uses: actions/checkout@v7.0.1
 
-      - uses: actions/setup-node@v4.4.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: 24
 
@@ -51,7 +51,7 @@ jobs:
     name: Gem tables up to date (RePoE)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4.2.2
+      - uses: actions/checkout@v7.0.1
 
       - name: update_gems.py --check
         run: python3 scripts/update_gems.py --check
