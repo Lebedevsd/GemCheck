@@ -1,10 +1,10 @@
 'use strict';
-// Pure formatting helpers of src/content.js, loaded through its test hook.
+// Pure formatting helpers (GC.format, src/ui/format.js) and theme names (GC.styles).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { load } = require('./helpers/load');
 
-const h = load({ content: true }).ui;
+const { format: h, styles } = load().GC;
 const MINUS = '\u2212';
 
 test('fmtSigned uses a real minus sign and a plus for gains', () => {
@@ -55,6 +55,6 @@ test('friendlyError turns loader errors into a next step', () => {
   assert.match(h.friendlyError(new Error('No data from stash API. Make sure you are logged in to poe.ninja.')), /Sign in to poe\.ninja/);
   assert.equal(h.friendlyError(new Error('No data returned for SkillGem / covens')), 'poe.ninja has no prices for this league yet.');
   assert.match(h.friendlyError(new Error('boom')), /Press Refresh to try again/);
-  assert.equal(h.otherTheme('exalted'), 'vaal');
-  assert.equal(h.otherTheme('vaal'), 'exalted');
+  assert.equal(styles.otherTheme('exalted'), 'vaal');
+  assert.equal(styles.otherTheme('vaal'), 'exalted');
 });

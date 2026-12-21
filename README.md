@@ -148,6 +148,32 @@ make clean      # remove gemcheck.zip and gemcheck_firefox.zip
 make screenshot SRC=path/to/file.png
 ```
 
+### Code layout
+
+No bundler: the content scripts are classic scripts that the browser injects in
+`manifest.json` order into one isolated world per frame (shared by all of
+GemCheck's content scripts, invisible to poe.ninja's page).
+
+| File | What it holds |
+| --- | --- |
+| `src/interceptor.js` | page (MAIN) world: copies poe.ninja's own API responses to the content script |
+| `src/gen/gems.js` | generated gem tables (`GEM_COLORS`, `TRANSFIG_GEMS`) |
+| `src/data.js` | hand-maintained tables (Harvest, bosses, colours) |
+| `src/loader.js` | league lookup, fetch + cache, `process*` maths |
+| `src/ui/format.js` | `GC.format` — pure formatters (`fmtC`, `tradeUrl`, `escHtml`, …) |
+| `src/ui/prefs.js` | `GC.prefs` — panel preferences in `chrome.storage.local` |
+| `src/ui/styles.js` | `GC.styles` — the panel CSS and theme names |
+| `src/content.js` | tab registry, HTML builders, panel, SPA navigation |
+
+`gen/gems.js`, `data.js` and `loader.js` declare plain globals. The `src/ui/`
+files add none: each is an IIFE that fills one key of a single namespace
+object, `(function (GC) { … GC.format = {…}; })(globalThis.GC = globalThis.GC || {})`.
+Tests load every content script except the entry `src/content.js` into a
+`vm` context in manifest order and read `GC.*` (`tests/helpers/load.js`).
+A new file goes into `manifest.json`, `scripts/pack.py` `FILES`,
+`scripts/preview_server.py` `SCRIPTS` and `eslint.config.js`;
+`tests/file-lists.test.js` fails if the first three disagree.
+
 ### Loading in Chrome for testing
 
 1. Open `chrome://extensions`
