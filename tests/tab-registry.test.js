@@ -1,13 +1,13 @@
 'use strict';
-// The tab registry of src/content.js (TABS): URL → tab, tab order, tab
-// buttons and the delegated click handlers.
+// The tab registry (GC.registry, src/ui/registry.js; entries from
+// src/ui/tabs/*.js): URL → tab, tab order, tab buttons and the delegated
+// click handlers.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { load, plain } = require('./helpers/load');
 const R = require('./helpers/render');
 
-const h = load({ content: true }).ui;
-const { escHtml } = load().GC.format;
+const { registry: h, format: { escHtml } } = load().GC;
 
 test('tabFromUrl maps every supported economy page', () => {
   const cases = {
@@ -38,8 +38,8 @@ test('tabFromUrl keeps the old precedence when a path matches two tabs', () => {
 });
 
 test('tabFromUrl defaults to location.pathname', () => {
-  const env = load({ content: true, pathname: '/poe1/economy/covens/fragments' });
-  assert.equal(env.ui.tabFromUrl(), 'bosses');
+  const env = load({ pathname: '/poe1/economy/covens/fragments' });
+  assert.equal(env.GC.registry.tabFromUrl(), 'bosses');
 });
 
 test('TAB_ORDER and the tab buttons follow the registry', () => {
@@ -132,4 +132,17 @@ test('tab render returns the status line loadTab shows', async () => {
   assert.deepEqual(status.essences, ['Harvest swaps \u00b7 live poe.ninja prices', 'Every essence of the tier is equally likely']);
   assert.deepEqual(status.fjewels, ['Average price per passive \u00b7 live poe.ninja prices', null]);
   assert.deepEqual(status.bosses, ['Drop rates from poewiki \u00b7 live poe.ninja prices', null]);
+});
+
+test('UI modules only fill GC on load; the registry follows GC.tabs', () => {
+  const env = load();
+  // No DOM in the vm, so any DOM access at load would have thrown already.
+  // Only loader.js's interceptor channel; navigation listeners come from the entry.
+  assert.deepEqual(Object.keys(env.listeners), ['message']);
+  assert.equal(env.listeners.message.length, 1);
+  assert.deepEqual(plain(Object.keys(env.GC.tabs)), plain(h.TAB_ORDER));
+  for (const id of h.TAB_ORDER) assert.equal(env.GC.registry.TAB_BY_ID[id], env.GC.tabs[id], id);
+  assert.deepEqual(plain(Object.keys(env.GC.panel).sort()), ['init', 'live', 'mayReopen']);
+  assert.equal(env.GC.panel.live(), null);
+  assert.equal(env.GC.panel.mayReopen('covens'), true);
 });

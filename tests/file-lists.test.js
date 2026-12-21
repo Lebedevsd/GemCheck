@@ -36,3 +36,8 @@ test('preview_server.py loads the content scripts in manifest order', () => {
   const scripts = pyList('scripts/preview_server.py', 'SCRIPTS').filter(s => s.startsWith('/src/'));
   assert.deepEqual(scripts, manifestJs.map(f => '/' + f));
 });
+
+test('the entry src/content.js is the last isolated-world script', () => {
+  const { MANIFEST_JS, ENTRY } = require('./helpers/load');
+  assert.equal(MANIFEST_JS[MANIFEST_JS.length - 1], ENTRY);
+});

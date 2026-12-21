@@ -1,7 +1,7 @@
 'use strict';
-// Panel HTML snapshots: Covens fixtures → the content.js tab registry
-// (tab.load → tab.render), as loadTab() runs it (see tests/helpers/render.js).
-// They pin the exact markup so restructuring content.js can prove the
+// Panel HTML snapshots: Covens fixtures → the tab registry (GC.registry,
+// tab.load → tab.render), as loadTab() runs it (see tests/helpers/render.js).
+// They pin the exact markup so restructuring the UI files can prove the
 // panel is unchanged. Intended changes: `npm run test:update`, review the diff.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -75,7 +75,7 @@ test('render snapshot: gems-low-liquidity', async () => {
 });
 
 test('render snapshot: gems-empty states', async () => {
-  const { ui, tab, view, env } = await R.tabInput('gems');
+  const { GC, tab, view, env } = await R.tabInput('gems');
   const render = results => tab.render({ ...view, results }, { selected: null }, env).html;
   const none = render({ colorStats: {}, gemPicks: [] });
   assert.equal(none, '<div class="empty">No prices for this league yet.</div>');
@@ -85,7 +85,7 @@ test('render snapshot: gems-empty states', async () => {
   const html = render(r);
   assert.match(html, /<div class="empty">No prices yet<\/div>/);
   assert.doesNotMatch(html, /Best gems to transfigure/);
-  assert.equal(ui.renderSpecificHtml([], env), '');
+  assert.equal(GC.tabHtml.renderSpecificHtml([], env), '');
   matchSnapshot('gems-no-bingo', html);
 });
 
@@ -118,8 +118,9 @@ test('render snapshot: harvest-low-exchange, nothing to swap', async () => {
 });
 
 test('empty states of the harvest, essences, forbidden and bosses tabs', async () => {
-  const { ui } = R.setup();
-  const tab = id => ui.TABS.find(t => t.id === id);
+  const { GC } = R.setup();
+  const ui = GC.tabHtml;
+  const tab = id => GC.registry.TABS.find(t => t.id === id);
   // An unavailable fetch (`_unavailable`) leaves res null.
   assert.equal(tab('catalysts').render({ res: null }).html, '<div class="empty">No Catalysts prices for this league yet.</div>');
   assert.equal(tab('delirium').render({ res: null }).html, '<div class="empty">No Delirium Orbs prices for this league yet.</div>');
