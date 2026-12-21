@@ -1,11 +1,18 @@
 'use strict';
-// Loads src/data.js + src/loader.js (and optionally src/content.js) into one
-// vm context with minimal browser stubs.
+// Loads the content scripts of manifest.json (in manifest order) into one vm
+// context with minimal browser stubs. The entry src/content.js has side
+// effects (DOM, navigation) and only runs on request (opts.content).
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
 const ROOT = path.join(__dirname, '..', '..');
+const ENTRY = 'src/content.js';
+// The isolated-world content scripts, in the order the browser injects them.
+const MANIFEST_JS = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'))
+  .content_scripts.find(cs => !cs.world).js;
+// Everything before the entry: data globals, loader globals, GC.* UI modules.
+const MODULES = MANIFEST_JS.filter(f => f !== ENTRY);
 const FIXTURES = path.join(ROOT, 'tests', 'fixtures', 'covens');
 
 function fixture(name) {
@@ -35,8 +42,9 @@ function fixtureFetch(url) {
  * opts.console   – console stub (default silent; opts.verbose → real console)
  * opts.localStorage – page localStorage stub (default: absent, as in a sandbox)
  * opts.content   – also run src/content.js with its __GC_TEST__ hook; the
- *                  pure helpers and HTML builders come back as `ui`
- * Returns { ctx, run(code), fetchCalls, listeners, post(data), ui }
+ *                  tab registry and HTML builders come back as `ui`
+ * Returns { ctx, run(code), fetchCalls, listeners, post(data), GC, ui }
+ *   GC – the shared UI namespace (GC.format, GC.styles, GC.prefs)
  */
 function load(opts = {}) {
   const fetchCalls = [];
@@ -58,7 +66,7 @@ function load(opts = {}) {
   // content.js returns right after filling the hook, before any DOM access.
   if (opts.content) ctx.__GC_TEST__ = {};
   vm.createContext(ctx);
-  const files = ['src/gen/gems.js', 'src/data.js', 'src/loader.js'].concat(opts.content ? ['src/content.js'] : []);
+  const files = MODULES.concat(opts.content ? [ENTRY] : []);
   for (const f of files) {
     vm.runInContext(fs.readFileSync(path.join(ROOT, f), 'utf8'), ctx, { filename: f });
   }
@@ -68,11 +76,11 @@ function load(opts = {}) {
   const post = (data, from = {}) => (listeners.message || []).forEach(fn => fn({
     data, source: 'source' in from ? from.source : window, origin: from.origin || location.origin,
   }));
-  return { ctx, run, fetchCalls, listeners, post, location, ui: ctx.__GC_TEST__ };
+  return { ctx, run, fetchCalls, listeners, post, location, GC: ctx.GC, ui: ctx.__GC_TEST__ };
 }
 
 // Plain-JSON copy (objects created inside the vm have foreign prototypes,
 // which breaks assert.deepStrictEqual).
 function plain(v) { return JSON.parse(JSON.stringify(v)); }
 
-module.exports = { load, fixture, fixtureFetch, plain, ROOT };
+module.exports = { load, fixture, fixtureFetch, plain, ROOT, MANIFEST_JS, MODULES, ENTRY };

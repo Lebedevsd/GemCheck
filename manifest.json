@@ -28,7 +28,9 @@
     },
     {
       "matches": ["https://poe.ninja/*"],
-      "js": ["src/gen/gems.js", "src/data.js", "src/loader.js", "src/content.js"],
+      "js": ["src/gen/gems.js", "src/data.js", "src/loader.js",
+             "src/ui/format.js", "src/ui/prefs.js", "src/ui/styles.js",
+             "src/content.js"],
       "run_at": "document_start"
     }
   ]

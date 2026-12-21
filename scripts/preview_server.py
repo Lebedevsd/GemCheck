@@ -22,8 +22,9 @@ CATEGORIES = [
     "astrolabes", "forbidden-jewels", "fragments", "invitations",
 ]
 SCRIPTS = ["/preview/shim.js", "/src/interceptor.js", "/src/gen/gems.js",
-           "/src/data.js",
-           "/src/loader.js", "/src/content.js"]
+           "/src/data.js", "/src/loader.js",
+           "/src/ui/format.js", "/src/ui/prefs.js", "/src/ui/styles.js",
+           "/src/content.js"]
 STATIC_DIRS = ("src", "preview", "assets")
 MIME = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
         ".png": "image/png", ".json": "application/json; charset=utf-8",

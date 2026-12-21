@@ -7,6 +7,7 @@ const { load, plain } = require('./helpers/load');
 const R = require('./helpers/render');
 
 const h = load({ content: true }).ui;
+const { escHtml } = load().GC.format;
 
 test('tabFromUrl maps every supported economy page', () => {
   const cases = {
@@ -52,8 +53,8 @@ test('TAB_ORDER and the tab buttons follow the registry', () => {
     + '<button type="button" class="tab" role="tab" aria-selected="false" data-tab="fjewels" title="Forbidden Flame / Flesh: what an unidentified one is worth">Forbidden</button>'
     + '<button type="button" class="tab" role="tab" aria-selected="false" data-tab="bosses" title="Is the kill worth the entry cost?">Bosses</button>';
   const built = h.TABS.map(t => '<button '
-    + h.tabButtonAttrs(t).map(([k, v]) => `${k}="${h.escHtml(v)}"`).join(' ')
-    + `>${h.escHtml(t.label)}</button>`).join('');
+    + h.tabButtonAttrs(t).map(([k, v]) => `${k}="${escHtml(v)}"`).join(' ')
+    + `>${escHtml(t.label)}</button>`).join('');
   assert.equal(built, expected);
 });
 
