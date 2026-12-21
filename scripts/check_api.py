@@ -1,63 +1,66 @@
 #!/usr/bin/env python3
 """Daily API health check for GemCheck.
+
 Hits every poe.ninja endpoint the extension uses and asserts non-empty lines.
+The league is discovered from poe.ninja's index-state (current softcore
+challenge league); set $LEAGUE to override.
 Writes a 'details' output for GitHub Actions / Telegram notification on failure.
 """
-import os, sys, json, urllib.request
+import os
+import sys
 
-LEAGUE = os.environ.get('LEAGUE', 'Mirage')
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from poeninja import EXCHANGE, STASH, current_league, get_json  # noqa: E402
 
-STASH    = 'https://poe.ninja/poe1/api/economy/stash/current/item/overview'
-EXCHANGE = 'https://poe.ninja/poe1/api/economy/exchange/current/overview'
-
-ENDPOINTS = [
-    # Stash API — item types
-    (STASH,    {'league': LEAGUE, 'type': 'SkillGem'}),
-    (STASH,    {'league': LEAGUE, 'type': 'UniqueWeapon'}),
-    (STASH,    {'league': LEAGUE, 'type': 'UniqueArmour'}),
-    (STASH,    {'league': LEAGUE, 'type': 'UniqueJewel'}),
-    (STASH,    {'league': LEAGUE, 'type': 'UniqueAccessory'}),
-    (STASH,    {'league': LEAGUE, 'type': 'UniqueFlask'}),
-    (STASH,    {'league': LEAGUE, 'type': 'UniqueMap'}),
-    (STASH,    {'league': LEAGUE, 'type': 'Invitation'}),
-    # Exchange API — bulk-trade types
-    (EXCHANGE, {'league': LEAGUE, 'type': 'Currency'}),
-    (EXCHANGE, {'league': LEAGUE, 'type': 'Fragment'}),
-    (EXCHANGE, {'league': LEAGUE, 'type': 'Essence'}),
-    (EXCHANGE, {'league': LEAGUE, 'type': 'DeliriumOrb'}),
-    (EXCHANGE, {'league': LEAGUE, 'type': 'Fossil'}),
-    (EXCHANGE, {'league': LEAGUE, 'type': 'Astrolabe'}),
+STASH_TYPES = [
+    'SkillGem', 'UniqueWeapon', 'UniqueArmour', 'UniqueJewel',
+    'UniqueAccessory', 'UniqueFlask', 'UniqueMap', 'Invitation',
+]
+EXCHANGE_TYPES = [
+    'Currency', 'Fragment', 'Essence', 'DeliriumOrb', 'Fossil', 'Astrolabe',
 ]
 
-failures = []
 
-for base, params in ENDPOINTS:
-    qs  = '&'.join(f'{k}={v}' for k, v in params.items())
-    url = f'{base}?{qs}'
-    label = params['type']
+def write_gha_output(failures):
+    gha_output = os.environ.get('GITHUB_OUTPUT', '')
+    if gha_output:
+        details = '\n'.join(failures) if failures else 'All endpoints OK.'
+        with open(gha_output, 'a', encoding='utf-8') as f:
+            f.write(f'details<<GHADELIM\n{details}\nGHADELIM\n')
+
+
+def main():
+    failures = []
     try:
-        req  = urllib.request.Request(url, headers={'User-Agent': 'GemCheck-healthcheck/1.0'})
-        resp = urllib.request.urlopen(req, timeout=15)
-        data = json.loads(resp.read())
-        count = len(data.get('lines', []))
-        if count == 0:
-            failures.append(f'EMPTY   {label} ({base.split("/")[-1]})')
-            print(f'FAIL  {label}: 0 lines')
-        else:
-            print(f'OK    {label}: {count} lines')
+        league = current_league()
     except Exception as e:
-        failures.append(f'ERROR   {label}: {e}')
-        print(f'ERROR {label}: {e}')
+        failures.append(f'ERROR   league discovery (index-state): {e}')
+        print(f'ERROR league discovery: {e}')
+        write_gha_output(failures)
+        sys.exit(1)
+    print(f'League: {league}\n')
 
-# Write GitHub Actions output
-gha_output = os.environ.get('GITHUB_OUTPUT', '')
-if gha_output:
-    details = '\n'.join(failures) if failures else 'All endpoints OK.'
-    with open(gha_output, 'a') as f:
-        f.write(f'details<<GHADELIM\n{details}\nGHADELIM\n')
+    endpoints = ([(STASH, t) for t in STASH_TYPES]
+                 + [(EXCHANGE, t) for t in EXCHANGE_TYPES])
+    for base, typ in endpoints:
+        try:
+            data = get_json(base, {'league': league, 'type': typ}, timeout=20)
+            count = len(data.get('lines', []))
+            if count == 0:
+                failures.append(f'EMPTY   {typ} ({base.split("/")[-2]}) in {league}')
+                print(f'FAIL  {typ}: 0 lines')
+            else:
+                print(f'OK    {typ}: {count} lines')
+        except Exception as e:
+            failures.append(f'ERROR   {typ}: {e}')
+            print(f'ERROR {typ}: {e}')
 
-if failures:
-    print(f'\n{len(failures)} endpoint(s) failed.')
-    sys.exit(1)
+    write_gha_output(failures)
+    if failures:
+        print(f'\n{len(failures)} endpoint(s) failed.')
+        sys.exit(1)
+    print('\nAll endpoints healthy.')
 
-print('\nAll endpoints healthy.')
+
+if __name__ == '__main__':
+    main()

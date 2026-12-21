@@ -14,9 +14,12 @@ jobs:
 
       - name: Check poe.ninja endpoints
         id: check
-        run: python3 scripts/check_api.py
-        env:
-          LEAGUE: Mirage
+        run: python3 scripts/check_api.py   # league auto-detected; set LEAGUE to override
+
+      - name: Check gem pool against RePoE
+        id: gems
+        if: ${{ !cancelled() }}
+        run: python3 scripts/update_gems.py --check
 
       - name: Notify Telegram on failure
         if: failure()
@@ -49,4 +52,4 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID:   ${{ secrets.TELEGRAM_CHAT_ID }}
-          HEALTH_DETAILS:     ${{ steps.check.outputs.details }}
+          HEALTH_DETAILS:     "${{ steps.check.outputs.details }}\n${{ steps.gems.outputs.details }}"

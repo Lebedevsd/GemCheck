@@ -3,11 +3,12 @@
 [![API Health](https://github.com/Lebedevsd/GemCheck/actions/workflows/api-health.yml/badge.svg)](https://github.com/Lebedevsd/GemCheck/actions/workflows/api-health.yml)
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-donate-yellow?logo=buy-me-a-coffee)](https://buymeacoffee.com/lebedevsd)
 
-A browser extension that overlays a floating panel on [poe.ninja](https://poe.ninja) and helps you make profitable decisions at several endgame crafting mechanics in Path of Exile:
+A browser extension for Path of Exile. GemCheck sits on top of [poe.ninja](https://poe.ninja) and tells you which gambles are worth taking right now:
 
-- **Labyrinth Divine Font** — which transfigured gems to hunt
-- **Harvest crafting** — whether to swap Catalysts, Essences, Delirium Orbs, or Astrolabes for profit
-- **Forbidden Jewels** — average market price of Forbidden Flame and Forbidden Flesh variants in divines
+- **Divine Font** — which gem colour to roll and which gems to transfigure
+- **Harvest swaps** — swap or keep, for Catalysts, Essences, Delirium Orbs and Astrolabes
+- **Forbidden Jewels** — what a Flame or Flesh sells for on average
+- **Bosses** — whether a kill pays for its fragments
 
 ![GemCheck panel screenshot](assets/screenshot_store.png)
 
@@ -15,52 +16,49 @@ A browser extension that overlays a floating panel on [poe.ninja](https://poe.ni
 
 ## How the Divine Font works
 
-The Divine Font offers two ways to transfigure a gem:
+The Divine Font (Labyrinth) offers two ways to transfigure a gem:
 
-- **Color Roll** — insert any gem of a colour and receive a random transfigured gem from that colour's entire pool (equal chance for each gem in the pool).
-- **Specific Roll** — insert a specific base gem and receive one of that gem's transfigured variants at random (equal chance per variant).
+- **Colour roll** — insert a normal (non-transfigured) gem. The Font offers **3 different transfigured gems** of that gem's colour, drawn at random from the colour's pool, and you pick one. GemCheck shows what the best of those 3 sells for on average.
+- **Specific roll** (since 3.28) — insert a specific base gem and choose which of its transfigured versions you get. So a gem is worth its priciest version.
 
-GemCheck calculates the **expected value (EV)** and **hit probabilities** for both modes using live poe.ninja pricing so you can make informed decisions before running the lab.
+The current pool has **202 transfigured gems** (39 red / 75 green / 88 blue). "… of Trarthus" gems come from Mercenaries of Trarthus, not the Font, and are not part of the pool.
 
-## How Harvest Swap works
-
-The Harvest crafting bench lets you **swap** a currency item (Catalyst, Essence, or Delirium Orb) for a random item of the same type. The swap costs Crystallised Lifeforce.
-
-GemCheck shows:
-- **Pool EV** — the weighted average sell price across all possible outcomes
-- **Craft threshold** — pool EV minus craft cost; items priced below this are worth sacrificing for a reroll
-- **▲ keep / ▼ craft** — per-item indicators showing whether to hold or swap
-
-Drop probabilities for Catalysts and Delirium Orbs are based on ~2000 observed swaps by [lifewithoutpants_](https://www.youtube.com/@lifewithoutpants_) (YouTube).
+GemCheck works out the average value and your chances for both, from live poe.ninja prices.
 
 ---
 
 ## Features
 
 ### Divine Font (Skill Gems page)
-- **Color Roll Bingo** — for each colour (Red / Green / Blue) shows the top target gems with pool EV, hit probability per gem, and current sell price.
-- **Best Specific Gems** — a combined cross-colour ranking of all base gems sorted by EV, with every variant's probability and sell price listed.
-- **Configurable Top N** — choose how many gems to show per section (3 / 5 / 8).
-- **Level/quality filter** — switch between lvl 1 q 0%, lvl 1 q 20%, lvl 20 q 0%, and lvl 20 q 20% to compare prices across gem states.
+- **Best colour to roll** — the answer first, then red, green and blue side by side.
+- **Colour roll** — for each colour: the average value of a roll, the top prizes (with 7-day price change) and your chance to see each. Gem names open the trade search.
+- **Specific roll** — the best gems to transfigure, with every version's price.
+- **Show top** — how many gems to list (3 / 5 / 8).
+- **Level and quality** — Level 1 or 20, 0% or 20% quality, to match what you sell.
 
 ### Harvest Swap (Currency / Essences / Delirium Orbs / Astrolabes pages)
-- **Catalysts** — weighted EV with observed drop probabilities; excludes Dextral, Sinistral, and Tainted Catalysts (different mechanic).
-- **Essences** — EV for Deafening Essence swaps.
-- **Delirium Orbs** — weighted EV with observed drop probabilities.
-- **Astrolabes** — EV for Astrolabe swaps (400 Primal Lifeforce per swap).
-- **▲ keep / ▼ craft indicators** — tells you at a glance which items are worth sacrificing.
+- **The answer first** — "Swap 5 of 10 — best: Abrasive Catalyst +1.2c", or "Not worth swapping anything right now".
+- **⇄ Swap / ✓ Keep on every item**, with the profit of each swap after lifeforce.
+- **Catalysts** and **Delirium Orbs** use real swap chances from ~2,000 recorded swaps; Dextral, Sinistral and Tainted Catalysts are left out.
+- **Essences** — Deafening Essence swaps.
+- **Astrolabes** — 400 Primal Lifeforce per swap.
 
 ### Forbidden Jewels (Forbidden Jewels page)
-- **Avg price in divines** for Forbidden Flame and Forbidden Flesh across all passive variants.
-- **Two rows**: all variants, and excluding 7 hidden ascendancy passives unavailable in-game.
-- **Columns**: avg · σ (standard deviation) · min · max.
+- **Average price in divines** for Forbidden Flame and Forbidden Flesh across every passive.
+- **Two rows**: all passives, and obtainable only (leaves out 7 passives you can't get in game).
+- **Columns**: average, spread, cheapest, priciest.
+
+### Bosses (Fragments page)
+- **Profit per kill** for each pinnacle boss, normal and uber: the average value of the drops minus the entry cost, most profitable first.
+- Drops without a price or a known drop rate are dimmed and left out of the average, with the reason.
 
 ### General
-- **Live pricing** — pulls directly from poe.ninja's public API for the current league. Data is cached for 5 minutes; a Refresh button busts the cache.
+- **Live pricing** — pulls directly from poe.ninja's public API for the current league. Data is cached for 10 minutes; a Refresh button busts the cache.
 - **League auto-detection** — reads the league from the poe.ninja URL automatically.
-- **Draggable panel** — reposition anywhere on screen; minimise or close when not needed.
+- **Draggable panel** — reposition and resize anywhere on screen; minimise or close when not needed.
+- **Two themes** — Exalted (gold) and Vaal (ember); switch with the half-circle button or **T**. Theme, position, size and gem settings are remembered (stored locally by the browser).
 
-> Prices shown are raw sell prices (cheapest listing on poe.ninja). Craft cost uses live Crystallised Lifeforce prices. Base gem cost and lab fees are not deducted.
+> Prices are the cheapest listings on poe.ninja. Swap costs use live lifeforce prices. The cost of the base gem and of running the Lab is not subtracted.
 
 ---
 
@@ -98,19 +96,20 @@ The panel appears automatically on the relevant poe.ninja pages.
 
 **Divine Font (Skill Gems):**
 1. Go to `poe.ninja › Economy › [your league] › Skill Gems`.
-2. Use the **Top N** selector to control how many gems are shown per colour.
+2. The top line says which colour to roll. Click a colour to see its top prizes; use **Show top** to list more or fewer gems.
 
 **Harvest Swap (Catalysts / Essences / Deli Orbs / Astrolabes):**
 1. Go to `poe.ninja › Economy › [your league] › Currency` (Catalysts), `Essences`, `Delirium Orbs`, or `Astrolabes`.
-2. Items marked **▲** are worth holding; items marked **▼** are worth sacrificing for a reroll.
+2. Items marked **⇄ Swap** come out ahead on average after the lifeforce cost; the profit column says by how much. Items marked **✓ Keep** are worth more as they are.
 
 **Forbidden Jewels:**
 1. Go to `poe.ninja › Economy › [your league] › Forbidden Jewels`.
-2. The panel shows avg, σ, min, max prices in divines for Forbidden Flame and Forbidden Flesh — with and without the 7 hidden ascendancy passives.
+2. The panel shows the average, spread, cheapest and priciest passive in divines for Forbidden Flame and Forbidden Flesh — for all passives and for obtainable ones only.
 
 **General:**
 - Click **Refresh** to fetch the latest prices.
-- Drag the panel anywhere on screen; click **—** to minimise or **✕** to close.
+- Drag the panel anywhere on screen; click **—** to minimise or **✕** to close (until you reload the page).
+- Keys while the panel has focus: **←/→** tabs, **R** refresh, **T** theme, **Esc** minimise.
 
 ---
 
@@ -123,10 +122,12 @@ The panel appears automatically on the relevant poe.ninja pages.
 ### Workflow
 
 ```bash
-make fetch      # pull latest gem data from poewiki
-make update     # rewrite gem arrays in content.js from fetched JSONs
+make fetch      # dry run: download RePoE, print the gem-table diff, write nothing
+make update     # rewrite data/gem_colors*.json and the gem tables in src/data.js
+make check-gems # exit 1 if src/data.js is out of date with RePoE (no writes)
+make check-api  # hit every poe.ninja endpoint the extension uses
 make pack       # build gemcheck.zip ready for the Chrome Web Store
-make release    # all three in one shot (new league? run this)
+make release    # update + pack in one shot (new league? run this)
 make screenshot # generate assets/screenshot_store.png from newest PNG in root
 make version    # print current version
 make clean      # remove gemcheck.zip
@@ -143,7 +144,7 @@ make screenshot SRC=path/to/file.png
 1. Open `chrome://extensions`
 2. Enable **Developer mode** (top-right toggle)
 3. Click **Load unpacked** → select this folder
-4. Make changes to `content.js`, then click **↻** in `chrome://extensions` to reload
+4. Make changes under `src/`, then click **↻** in `chrome://extensions` to reload
 
 ### Updating gem data (new league)
 
@@ -151,16 +152,23 @@ make screenshot SRC=path/to/file.png
 make release
 ```
 
-This scrapes poewiki for the latest base gem and transfigured gem lists, updates the static arrays in `content.js`, and rebuilds the zip.
+`scripts/update_gems.py` downloads the [RePoE](https://repoe-fork.github.io/) gem export (~40 MB; use `--repoe FILE` for a local copy), prints a diff against `src/data.js`, cross-checks the transfigured pool against poe.ninja (`--ninja`, warnings only), then rewrites `data/gem_colors.json`, `data/gem_colors_transfigured.json` and the `GEM_COLORS` / `TRANSFIG_GEMS` blocks in `src/data.js`. It refuses to write if any colour comes back with fewer than 20 gems.
+
+RePoE mirrors the game files, so a few gems need manual curation: the `EXCLUDE` / `FORCE_INCLUDE` lists at the top of the script hold gems that are in the files but not in the game (and the other way round). Review them every league.
+
+### API health check
+
+`.github/workflows/api-health.yml` runs daily: `scripts/check_api.py` checks every poe.ninja endpoint for the current softcore challenge league (auto-detected from poe.ninja's `index-state`; set `LEAGUE` to override), then `update_gems.py --check` fails if the gem pool in RePoE no longer matches `src/data.js`. Failures are sent to Telegram.
+
+> **Note:** GitHub disables scheduled workflows after 60 days without repository activity. After a quiet period, re-enable the workflow under **Actions → API Health Check** (or push a commit).
 
 ---
 
 ## Data sources
 
-- **Gem prices** — [poe.ninja](https://poe.ninja) public API (`/api/data/itemoverview?type=SkillGem`)
-- **Gem colour data** — [poewiki.net/wiki/List_of_skill_gems](https://www.poewiki.net/wiki/List_of_skill_gems)
-- **Catalyst / Deli Orb / Astrolabe prices** — poe.ninja exchange API (`/api/economy/exchange/current/overview`)
-- **Essence prices** — poe.ninja item API (`/api/data/itemoverview`)
+- **Gem prices** — [poe.ninja](https://poe.ninja) stash API (`/poe1/api/economy/stash/current/item/overview?type=SkillGem`)
+- **Gem colours & transfigured gem pool** — [RePoE](https://repoe-fork.github.io/gems.json) game-data export, curated in `scripts/update_gems.py`
+- **Catalyst / Deli Orb / Astrolabe / Essence prices** — poe.ninja exchange API (`/poe1/api/economy/exchange/current/overview`)
 - **Forbidden Jewel prices** — poe.ninja stash API (`/poe1/api/economy/stash/current/item/overview?type=ForbiddenJewel`)
 - **Catalyst & Deli Orb drop weights** — ~2000 observed swaps by [lifewithoutpants_](https://www.youtube.com/@lifewithoutpants_) (YouTube)
 

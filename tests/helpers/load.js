@@ -1,0 +1,69 @@
+'use strict';
+// Loads src/data.js + src/loader.js into a vm context with minimal browser stubs.
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const ROOT = path.join(__dirname, '..', '..');
+const FIXTURES = path.join(ROOT, 'tests', 'fixtures', 'covens');
+
+function fixture(name) {
+  return JSON.parse(fs.readFileSync(path.join(FIXTURES, name), 'utf8'));
+}
+
+// Default fetch stub: serves Covens fixtures by URL.
+function fixtureFetch(url) {
+  let file = null;
+  if (url.includes('/data/index-state')) file = 'index-state.json';
+  else {
+    const m = url.match(/[?&]type=([^&]+)/);
+    const t = m ? decodeURIComponent(m[1]) : '';
+    if (url.includes('/exchange/')) file = `exchange_${t}.json`;
+    else if (url.includes('/stash/')) file = `stash_${t}.json`;
+  }
+  if (!file || !fs.existsSync(path.join(FIXTURES, file))) {
+    return { ok: false, status: 404, json: async () => ({}) };
+  }
+  const body = fixture(file);
+  return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(body)) };
+}
+
+/**
+ * opts.pathname  – location.pathname (default covens skill-gems page)
+ * opts.fetch     – async (url, init) => response; default serves fixtures
+ * Returns { ctx, run(code), fetchCalls, listeners, post(data) }
+ */
+function load(opts = {}) {
+  const fetchCalls = [];
+  const listeners = {};
+  const impl = opts.fetch || fixtureFetch;
+  const location = { pathname: opts.pathname || '/poe1/economy/covens/skill-gems', origin: 'https://poe.ninja' };
+  const window = {
+    addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); },
+    postMessage() {},
+  };
+  const quiet = { log() {}, warn() {}, error() {}, info() {} };
+  const ctx = {
+    window, location,
+    console: opts.verbose ? console : quiet,
+    fetch: async (url, init) => { fetchCalls.push(url); return impl(url, init); },
+    setTimeout, clearTimeout, Promise, Date, Math, JSON,
+  };
+  vm.createContext(ctx);
+  for (const f of ['src/data.js', 'src/loader.js']) {
+    vm.runInContext(fs.readFileSync(path.join(ROOT, f), 'utf8'), ctx, { filename: f });
+  }
+  const run = code => vm.runInContext(code, ctx);
+  // Simulate a message posted by interceptor.js (same window, same origin).
+  // `from` overrides source/origin to simulate a foreign frame.
+  const post = (data, from = {}) => (listeners.message || []).forEach(fn => fn({
+    data, source: 'source' in from ? from.source : window, origin: from.origin || location.origin,
+  }));
+  return { ctx, run, fetchCalls, listeners, post, location };
+}
+
+// Plain-JSON copy (objects created inside the vm have foreign prototypes,
+// which breaks assert.deepStrictEqual).
+function plain(v) { return JSON.parse(JSON.stringify(v)); }
+
+module.exports = { load, fixture, fixtureFetch, plain, ROOT };
