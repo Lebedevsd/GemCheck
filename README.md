@@ -133,6 +133,7 @@ make pack       # build gemcheck.zip ready for the Chrome Web Store (scripts/pac
 make pack-firefox # build gemcheck_firefox.zip (scripts/pack.py --firefox)
 make test       # unit tests (run `npm ci` once first)
 make lint       # ESLint over src/ and tests/
+npm run test:update # rewrite tests/snapshots/*.html after an intended panel change
 make release    # update + pack in one shot (new league? run this)
 make unpacked   # copy the extension into .outputs/gemcheck for Load unpacked
 make store-shots # render 1280x800 store screenshots into assets/store/ (headless Chrome)
@@ -163,6 +164,10 @@ make release
 `scripts/update_gems.py` downloads the [RePoE](https://repoe-fork.github.io/) gem export (~40 MB; use `--repoe FILE` for a local copy), prints a diff against `src/data.js`, cross-checks the transfigured pool against poe.ninja (`--ninja`, warnings only), then rewrites `data/gem_colors.json`, `data/gem_colors_transfigured.json` and the `GEM_COLORS` / `TRANSFIG_GEMS` blocks in `src/data.js`. It refuses to write if any colour comes back with fewer than 20 gems.
 
 RePoE mirrors the game files, so a few gems need manual curation: the `EXCLUDE` / `FORCE_INCLUDE` lists at the top of the script hold gems that are in the files but not in the game (and the other way round). Review them every league.
+
+### Panel snapshots
+
+`tests/render-snapshots.test.js` renders every tab from the Covens fixtures in `tests/fixtures/covens/` (no network) and compares the HTML with `tests/snapshots/*.html`. If you changed the panel on purpose, run `npm run test:update` (or `UPDATE_SNAPSHOTS=1 npm test`) and review the snapshot diff in the PR.
 
 ### CI
 

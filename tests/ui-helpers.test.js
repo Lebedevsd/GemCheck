@@ -2,19 +2,9 @@
 // Pure formatting helpers of src/content.js, loaded through its test hook.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
-const { ROOT } = require('./helpers/load');
+const { load } = require('./helpers/load');
 
-function helpers() {
-  const ctx = { __GC_TEST__: {}, location: { pathname: '/' }, JSON, Math, console };
-  vm.createContext(ctx);
-  vm.runInContext(fs.readFileSync(path.join(ROOT, 'src', 'content.js'), 'utf8'), ctx, { filename: 'content.js' });
-  return ctx.__GC_TEST__;
-}
-
-const h = helpers();
+const h = load({ content: true }).ui;
 const MINUS = '\u2212';
 
 test('fmtSigned uses a real minus sign and a plus for gains', () => {

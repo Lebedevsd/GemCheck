@@ -1,0 +1,2 @@
+# Snapshots are compared byte for byte; keep LF on every checkout.
+tests/snapshots/* text eol=lf

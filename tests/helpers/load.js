@@ -1,5 +1,6 @@
 'use strict';
-// Loads src/data.js + src/loader.js into a vm context with minimal browser stubs.
+// Loads src/data.js + src/loader.js (and optionally src/content.js) into one
+// vm context with minimal browser stubs.
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
@@ -33,7 +34,9 @@ function fixtureFetch(url) {
  * opts.fetch     – async (url, init) => response; default serves fixtures
  * opts.console   – console stub (default silent; opts.verbose → real console)
  * opts.localStorage – page localStorage stub (default: absent, as in a sandbox)
- * Returns { ctx, run(code), fetchCalls, listeners, post(data) }
+ * opts.content   – also run src/content.js with its __GC_TEST__ hook; the
+ *                  pure helpers and HTML builders come back as `ui`
+ * Returns { ctx, run(code), fetchCalls, listeners, post(data), ui }
  */
 function load(opts = {}) {
   const fetchCalls = [];
@@ -52,8 +55,11 @@ function load(opts = {}) {
     setTimeout, clearTimeout, AbortController, Promise, Date, Math, JSON,
   };
   if (opts.localStorage) ctx.localStorage = opts.localStorage;
+  // content.js returns right after filling the hook, before any DOM access.
+  if (opts.content) ctx.__GC_TEST__ = {};
   vm.createContext(ctx);
-  for (const f of ['src/data.js', 'src/loader.js']) {
+  const files = ['src/data.js', 'src/loader.js'].concat(opts.content ? ['src/content.js'] : []);
+  for (const f of files) {
     vm.runInContext(fs.readFileSync(path.join(ROOT, f), 'utf8'), ctx, { filename: f });
   }
   const run = code => vm.runInContext(code, ctx);
@@ -62,7 +68,7 @@ function load(opts = {}) {
   const post = (data, from = {}) => (listeners.message || []).forEach(fn => fn({
     data, source: 'source' in from ? from.source : window, origin: from.origin || location.origin,
   }));
-  return { ctx, run, fetchCalls, listeners, post, location };
+  return { ctx, run, fetchCalls, listeners, post, location, ui: ctx.__GC_TEST__ };
 }
 
 // Plain-JSON copy (objects created inside the vm have foreign prototypes,
