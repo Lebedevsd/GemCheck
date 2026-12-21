@@ -3,18 +3,13 @@
 
   // Content scripts are injected on every poe.ninja page (so client-side
   // navigation from e.g. the home page still works); the panel itself is only
-  // shown on supported PoE1 economy pages.
-  function tabFromUrl() {
-    const p = location.pathname;
+  // shown on supported PoE1 economy pages (each tab's `paths`, see TABS).
+  // Astrolabes page: no panel — the tab is hidden (see HARVEST_TABS in data.js).
+  function tabFromUrl(p = location.pathname) {
     if (!p.includes('/economy/') || p.startsWith('/poe2')) return null;
-    if (p.includes('skill-gems'))    return 'gems';
-    if (p.includes('delirium-orbs')) return 'delirium';
-    if (p.includes('currency')) return 'catalysts';
-    if (p.includes('essences'))      return 'essences';
-    // Astrolabes page: no panel — the tab is hidden (see HARVEST_TABS in data.js).
-    if (p.includes('forbidden-jewels')) return 'fjewels';
-    if (p.includes('fragments'))        return 'bosses';
-    if (p.includes('invitations'))      return 'bosses';
+    for (const id of URL_ORDER) {
+      if (TAB_BY_ID[id].paths.some(part => p.includes(part))) return id;
+    }
     return null;
   }
 
@@ -114,12 +109,166 @@
   const THEMES = { exalted: 'Exalted', vaal: 'Vaal' };
   function otherTheme(t) { return t === 'vaal' ? 'exalted' : 'vaal'; }
 
-  // Harvest tab copy (used by loadTab; above the test hook so tests share it).
-  const HARVEST_COPY = {
-    catalysts:  { name: 'Catalysts',     noun: 'catalyst' },
-    essences:   { name: 'Essences',      noun: 'essence of the same tier' },
-    delirium:   { name: 'Delirium Orbs', noun: 'Delirium Orb' },
-  };
+  // ─── Tab registry ─────────────────────────────────────────────────────────
+  // One entry per panel tab, in tab-bar order:
+  //   id, label, title     tab button (data-tab, text, tooltip)
+  //   paths                URL substrings that open the panel on this tab
+  //   load(lg, env)        fetch + process* → plain view object
+  //   render(view, ui, env) pure → { html, status, statusTitle? }
+  //   initUi()             per-tab UI state kept across renders (optional)
+  //   onClick(el, ui, root) delegated click in #body; returns a selector to
+  //                        re-render and focus, or null (optional)
+  // env: { topN, lq, ctx: { leagueName, slug } } — the panel-wide settings.
+  const STATUS_TITLE = 'Live prices from poe.ninja. Kept for 10 minutes, or press Refresh for the latest.';
+  const LIVE = 'live poe.ninja prices';
+  const HARVEST_TITLE = 'Harvest swap: worth it or not';
+
+  // Lifeforce prices, with icons from the tab's stash data filled in.
+  function lifeforceWithIcons(lfData, itemData) {
+    const itemIcons = {};
+    for (const l of (itemData.lines || [])) { if (l.name && l.icon) itemIcons[l.name] = l.icon; }
+    return { ...lfData, icons: { ...itemIcons, ...(lfData.icons || {}) } };
+  }
+
+  // Harvest inputs. `soft`: a failed price fetch shows the empty state
+  // (data._unavailable) instead of an error.
+  async function loadHarvestInputs(lg, cfg, soft) {
+    const main = cfg.useExchange ? fetchExchange(lg, cfg.type) : fetchItems(lg, cfg.type);
+    const [data, lfData, itemData] = await Promise.all([
+      soft ? main.catch(() => ({ lines: [], _unavailable: true })) : main,
+      fetchLifeforce(lg),
+      cfg.useExchange ? fetchItems(lg, cfg.type).catch(() => ({ lines: [] })) : Promise.resolve({ lines: [] }),
+    ]);
+    return { data, lf: lifeforceWithIcons(lfData, itemData) };
+  }
+
+  // Catalysts, Delirium Orbs: one processHarvest result per tab.
+  function harvestTab(id, label, name, noun, paths) {
+    return {
+      id, label, title: HARVEST_TITLE, name, noun, paths,
+      async load(lg) {
+        const cfg = HARVEST_TABS[id];
+        const { data, lf } = await loadHarvestInputs(lg, cfg, true);
+        return { res: data._unavailable ? null : processHarvest(data, lf, cfg) };
+      },
+      render(view) {
+        const cfg = HARVEST_TABS[id];
+        const res = view.res;
+        const html = res
+          ? harvestBlockHtml(res, { noun, showProb: res.showProb, weightsNote: cfg.weightsNote })
+          : `<div class="empty">No ${escHtml(name)} prices for this league yet.</div>`;
+        return cfg.weights
+          ? { html, status: `Swap chances from ~2,000 real swaps recorded by lifewithoutpants_ (YouTube) \u00b7 ${LIVE}` }
+          : { html, status: `Harvest swaps \u00b7 ${LIVE}`,
+            statusTitle: 'Swap chances are estimated from how often each one trades. ' + STATUS_TITLE };
+      },
+    };
+  }
+
+  const TABS = [
+    {
+      id: 'gems', label: 'Gems', title: 'Divine Font: which gems to transfigure', paths: ['skill-gems'],
+      controls: true,          // the Show top / level-quality bar
+      usesLeagueName: true,    // trade links: re-render once the name resolves
+      async load(lg, env) {
+        const [data, currData] = await Promise.all([
+          fetchItems(lg, 'SkillGem'),
+          fetchExchange(lg, 'Currency').catch(() => ({ lines: [], items: [] })),
+        ]);
+        const gcpLine = normalizeExchangeData(currData).lines.find(l => l.name === "Gemcutter's Prism");
+        const gcp = { price: gcpLine ? (gcpLine.primaryValue || 0) : 0, icon: gcpLine ? (gcpLine.icon || '') : '' };
+        return { results: processGems(data, env.topN, env.lq), gcp };
+      },
+      render(view, ui, env) {
+        const r = view.results;
+        const html = renderGemsHtml(r, { topN: env.topN, lq: env.lq, gcp: view.gcp, selected: ui.selected, ctx: env.ctx });
+        return { html, status: `${r.totalTransfig} transfigured gems \u00b7 ${LIVE}` };
+      },
+      initUi: () => ({ selected: null }),
+      onClick(el, ui) {
+        const btn = el.closest('.crow[data-color]');
+        if (!btn) return null;
+        ui.selected = btn.dataset.color;
+        return `.crow[data-color="${ui.selected}"]`;
+      },
+    },
+    harvestTab('catalysts', 'Catalysts', 'Catalysts', 'catalyst', ['currency']),
+    {
+      id: 'essences', label: 'Essences', title: HARVEST_TITLE, paths: ['essences'],
+      async load(lg) {
+        const { data, lf } = await loadHarvestInputs(lg, HARVEST_TABS.essences, false);
+        return { tiers: processEssences(data, lf) };
+      },
+      render(view) {
+        const tiers = view.tiers;
+        const html = tiers && tiers.length
+          ? tiers.map(res => harvestBlockHtml({ ...res, lfName: 'Primal Crystallised Lifeforce', lfCount: 30 },
+            { title: `${res.tier} Essences`, noun: 'essence of the same tier' })).join('')
+          : '<div class="empty">No Essences prices for this league yet.</div>';
+        return { html, status: `Harvest swaps \u00b7 ${LIVE}`,
+          statusTitle: 'Every essence of the tier is equally likely. ' + STATUS_TITLE };
+      },
+    },
+    harvestTab('delirium', 'Deli Orbs', 'Delirium Orbs', 'Delirium Orb', ['delirium-orbs']),
+    {
+      id: 'fjewels', label: 'Forbidden', title: 'Forbidden Flame / Flesh: what an unidentified one is worth',
+      paths: ['forbidden-jewels'],
+      async load(lg) {
+        const [stashData, itemData] = await Promise.allSettled([
+          fetchStash(lg, 'ForbiddenJewel'),
+          fetchItems(lg, 'UniqueJewel'),
+        ]);
+        const stash = stashData.status === 'fulfilled' ? stashData.value : null;
+        const item  = itemData.status  === 'fulfilled' ? itemData.value  : null;
+        return { jewels: processFJewels(stash || item || { lines: [] }) };
+      },
+      render: view => ({ html: renderFJewelsHtml(view.jewels), status: `Average price per passive \u00b7 ${LIVE}` }),
+    },
+    {
+      id: 'bosses', label: 'Bosses', title: 'Is the kill worth the entry cost?', paths: ['fragments', 'invitations'],
+      async load(lg) {
+        const priceData = await fetchBossPrices(lg);
+        return { results: BOSS_DATA.map(boss => ({
+          boss,
+          normal: processBoss(boss, 'normal', priceData),
+          uber:   processBoss(boss, 'uber',   priceData),
+        })) };
+      },
+      render: (view, ui) => ({ html: renderBossesHtml(view.results, ui), status: `Drop rates from poewiki \u00b7 ${LIVE}` }),
+      initUi: () => ({ sort: 'best', dir: -1, open: null }),
+      onClick(el, ui, root) {
+        const sortBtn = el.closest('.bsort[data-sort]');
+        if (sortBtn) {
+          const key = sortBtn.dataset.sort;
+          if (ui.sort === key) ui.dir = -ui.dir;
+          else { ui.sort = key; ui.dir = key === 'name' ? 1 : -1; }
+          return `.bsort[data-sort="${key}"]`;
+        }
+        // Accordion: one boss open at a time, toggled in place (no re-render).
+        const row = el.closest('.brow[data-boss]');
+        if (row) {
+          ui.open = ui.open === row.dataset.boss ? null : row.dataset.boss;
+          root.querySelectorAll('.brow[data-boss]').forEach(b => {
+            const on = b.dataset.boss === ui.open;
+            b.setAttribute('aria-expanded', on ? 'true' : 'false');
+            b.closest('.bitem').classList.toggle('open', on);
+            const det = root.getRootNode().getElementById(b.getAttribute('aria-controls'));
+            if (det) det.hidden = !on;
+          });
+        }
+        return null;
+      },
+    },
+  ];
+  const TAB_BY_ID = Object.fromEntries(TABS.map(t => [t.id, t]));
+  const TAB_ORDER = TABS.map(t => t.id);
+  // URL precedence (the historical if-chain): 'delirium-orbs' wins over 'currency' and 'essences'.
+  const URL_ORDER = ['gems', 'delirium', 'catalysts', 'essences', 'fjewels', 'bosses'];
+
+  // Tab button attributes, in markup order (buildPanel sets them on the DOM).
+  function tabButtonAttrs(t) {
+    return [['type', 'button'], ['class', 'tab'], ['role', 'tab'], ['aria-selected', 'false'], ['data-tab', t.id], ['title', t.title]];
+  }
 
   // Test hook: tests load this file in a vm with __GC_TEST__ defined and get
   // the pure helpers and HTML builders without touching the DOM. Function
@@ -127,7 +276,8 @@
   if (typeof __GC_TEST__ === 'object' && __GC_TEST__) {
     Object.assign(__GC_TEST__, {
       fmtC, fmtSigned, fmtD, fmtTrend, oneIn, shortLifeforce, tradeUrl, ninjaGemUrl, friendlyError, escHtml, otherTheme,
-      renderGemsHtml, renderSpecificHtml, harvestBlockHtml, renderFJewelsHtml, renderBossesHtml, HARVEST_COPY,
+      renderGemsHtml, renderSpecificHtml, harvestBlockHtml, renderFJewelsHtml, renderBossesHtml,
+      TABS, TAB_ORDER, URL_ORDER, tabFromUrl, tabButtonAttrs, lifeforceWithIcons,
     });
     return;
   }
@@ -830,9 +980,6 @@
   }
 
   // ─── Panel ────────────────────────────────────────────────────────────────
-  const TAB_ORDER = ['gems', 'catalysts', 'essences', 'delirium', 'fjewels', 'bosses'];
-  const STATUS_TITLE = 'Live prices from poe.ninja. Kept for 10 minutes, or press Refresh for the latest.';
-
   function buildPanel(league) {
     const host = document.createElement('div');
     host.id = 'gemcheck-host';
@@ -872,12 +1019,6 @@
       +   '</button>'
       + '</div>'
       + '<div id="tabs" role="tablist" aria-label="GemCheck sections">'
-      +   '<button type="button" class="tab" role="tab" aria-selected="false" data-tab="gems" title="Divine Font: which gems to transfigure">Gems</button>'
-      +   '<button type="button" class="tab" role="tab" aria-selected="false" data-tab="catalysts" title="Harvest swap: worth it or not">Catalysts</button>'
-      +   '<button type="button" class="tab" role="tab" aria-selected="false" data-tab="essences" title="Harvest swap: worth it or not">Essences</button>'
-      +   '<button type="button" class="tab" role="tab" aria-selected="false" data-tab="delirium" title="Harvest swap: worth it or not">Deli Orbs</button>'
-      +   '<button type="button" class="tab" role="tab" aria-selected="false" data-tab="fjewels" title="Forbidden Flame / Flesh: what an unidentified one is worth">Forbidden</button>'
-      +   '<button type="button" class="tab" role="tab" aria-selected="false" data-tab="bosses" title="Is the kill worth the entry cost?">Bosses</button>'
       + '</div>'
       + '<div id="ctrl">'
       +   '<div class="ctl"><label for="top-n">Show top</label>'
@@ -902,6 +1043,14 @@
       + '<div id="resize-handle"></div>'
       + '<div id="resize-handle-left"></div>'
       + '</div>';
+    // Tab buttons from the registry, via DOM APIs (no markup parsing).
+    const tabsEl = tpl.content.getElementById('tabs');
+    for (const t of TABS) {
+      const btn = document.createElement('button');
+      for (const [k, v] of tabButtonAttrs(t)) btn.setAttribute(k, v);
+      btn.textContent = t.label;
+      tabsEl.appendChild(btn);
+    }
     shadow.appendChild(tpl.content);
 
     // Set dynamic value safely via textContent — never treated as markup
@@ -910,14 +1059,14 @@
     return { host, shadow };
   }
 
-  function renderIntoBody(shadow, html, statusText) {
+  function renderIntoBody(shadow, html, statusText, statusTitle) {
     const body = shadow.getElementById('body');
     const status = shadow.getElementById('status');
     if (!html) html = '<div class="empty">No prices for this league yet.</div>';
     setHTML(body, html);
     status.className = '';
     status.textContent = statusText || '';
-    status.title = STATUS_TITLE;
+    status.title = statusTitle || STATUS_TITLE;
   }
 
   // ─── Drag ─────────────────────────────────────────────────────────────────
@@ -1072,10 +1221,9 @@
     let activeTab = tabFromUrl() || 'gems';
     let renderedTab = null;
     let reqSeq = 0; // only the latest loadTab may render
-    let gemView = null; // { results, gcp } of the last Gems render
-    let selectedColour = null;
-    let bossView = null; // results of the last Bosses load
-    const bossUi = { sort: 'best', dir: -1, open: null };
+    let views = {}; // tab id → view of its last load
+    const tabUi = Object.fromEntries(TABS.map(t => [t.id, t.initUi ? t.initUi() : {}]));
+    const env = () => ({ topN, lq: gemLQ, ctx: { leagueName, slug: league } });
 
     function updateLeagueBadge() {
       const badge = shadow.getElementById('league-badge');
@@ -1086,54 +1234,25 @@
         if (name && asked === league) {
           badge.textContent = name;
           leagueName = name;
-          if (renderedTab === 'gems' && gemView) renderGems();
+          if (renderedTab && TAB_BY_ID[renderedTab].usesLeagueName && views[renderedTab]) renderTab(renderedTab);
         }
       }).catch(() => {});
     }
     updateLeagueBadge();
 
-    function renderGems() {
-      const ui = {
-        topN, lq: gemLQ, gcp: gemView.gcp, selected: selectedColour,
-        ctx: { leagueName, slug: league },
-      };
-      const r = gemView.results;
-      renderIntoBody(shadow, renderGemsHtml(r, ui), `${r.totalTransfig} transfigured gems \u00b7 live poe.ninja prices`);
-      body.querySelectorAll('.crow[data-color]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          selectedColour = btn.dataset.color;
-          renderGems();
-          body.querySelector(`.crow[data-color="${selectedColour}"]`)?.focus({ preventScroll: true });
-        });
-      });
-    }
-
-    function renderBosses(focusSel) {
-      renderIntoBody(shadow, renderBossesHtml(bossView, bossUi), 'Drop rates from poewiki \u00b7 live poe.ninja prices');
-      body.querySelectorAll('.bsort[data-sort]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          const key = btn.dataset.sort;
-          if (bossUi.sort === key) bossUi.dir = -bossUi.dir;
-          else { bossUi.sort = key; bossUi.dir = key === 'name' ? 1 : -1; }
-          renderBosses(`.bsort[data-sort="${key}"]`);
-        });
-      });
-      // Accordion: one boss open at a time, toggled in place (no re-render).
-      body.querySelectorAll('.brow[data-boss]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          const id = btn.dataset.boss;
-          bossUi.open = bossUi.open === id ? null : id;
-          body.querySelectorAll('.brow[data-boss]').forEach(b => {
-            const on = b.dataset.boss === bossUi.open;
-            b.setAttribute('aria-expanded', on ? 'true' : 'false');
-            b.closest('.bitem').classList.toggle('open', on);
-            const det = shadow.getElementById(b.getAttribute('aria-controls'));
-            if (det) det.hidden = !on;
-          });
-        });
-      });
+    function renderTab(id, focusSel) {
+      const out = TAB_BY_ID[id].render(views[id], tabUi[id], env());
+      renderIntoBody(shadow, out.html, out.status, out.statusTitle);
       if (focusSel) body.querySelector(focusSel)?.focus({ preventScroll: true });
     }
+
+    // One delegated listener for every tab's controls in #body.
+    body.addEventListener('click', e => {
+      const t = renderedTab && TAB_BY_ID[renderedTab];
+      if (!t || !t.onClick || !e.target || !e.target.closest) return;
+      const focusSel = t.onClick(e.target, tabUi[t.id], body);
+      if (focusSel) renderTab(t.id, focusSel);
+    });
 
     function setActiveTab(tab) {
       activeTab = tab;
@@ -1143,10 +1262,8 @@
         el.setAttribute('aria-selected', on ? 'true' : 'false');
         el.tabIndex = on ? 0 : -1;
       });
-      ctrl.style.display = tab === 'gems' && !isMinimised() ? '' : 'none';
+      ctrl.style.display = TAB_BY_ID[tab].controls && !isMinimised() ? '' : 'none';
     }
-
-    function done(tab) { renderedTab = tab; }
 
     async function loadTab(tab, bust = false) {
       const my = ++reqSeq;
@@ -1164,77 +1281,11 @@
       if (bust) bustLeague(lg); // Refresh: drop every cached response for the league
 
       try {
-        if (tab === 'gems') {
-          const [data, currData] = await Promise.all([
-            fetchItems(lg, 'SkillGem'),
-            fetchExchange(lg, 'Currency').catch(() => ({ lines: [], items: [] })),
-          ]);
-          if (stale()) return;
-          const currLines = normalizeExchangeData(currData).lines;
-          const gcpLine   = currLines.find(l => l.name === "Gemcutter's Prism");
-          const gcp = { price: gcpLine ? (gcpLine.primaryValue || 0) : 0, icon: gcpLine ? (gcpLine.icon || '') : '' };
-          gemView = { results: processGems(data, topN, gemLQ), gcp };
-          renderGems();
-        } else if (tab === 'fjewels') {
-          const [stashData, itemData] = await Promise.allSettled([
-            fetchStash(lg, 'ForbiddenJewel'),
-            fetchItems(lg, 'UniqueJewel'),
-          ]);
-          if (stale()) return;
-          const stash = stashData.status === 'fulfilled' ? stashData.value : null;
-          const item  = itemData.status  === 'fulfilled' ? itemData.value  : null;
-          const data = stash || item || { lines: [] };
-          renderIntoBody(shadow, renderFJewelsHtml(processFJewels(data)), 'Average price per passive \u00b7 live poe.ninja prices');
-        } else if (tab === 'bosses') {
-          const priceData = await fetchBossPrices(lg);
-          if (stale()) return;
-          bossView = BOSS_DATA.map(boss => ({
-            boss,
-            normal: processBoss(boss, 'normal', priceData),
-            uber:   processBoss(boss, 'uber',   priceData),
-          }));
-          renderBosses();
-        } else if (tab === 'essences') {
-          const cfg = HARVEST_TABS.essences;
-          const [data, lfData, itemData] = await Promise.all([
-            (cfg.useExchange ? fetchExchange(lg, cfg.type) : fetchItems(lg, cfg.type)),
-            fetchLifeforce(lg),
-            cfg.useExchange ? fetchItems(lg, cfg.type).catch(() => ({ lines: [] })) : Promise.resolve({ lines: [] }),
-          ]);
-          if (stale()) return;
-          const itemIcons = {};
-          for (const l of (itemData.lines || [])) { if (l.name && l.icon) itemIcons[l.name] = l.icon; }
-          const enrichedLf = { ...lfData, icons: { ...itemIcons, ...(lfData.icons || {}) } };
-          const tiers = processEssences(data, enrichedLf);
-          const html = tiers && tiers.length
-            ? tiers.map(res => harvestBlockHtml({ ...res, lfName: 'Primal Crystallised Lifeforce', lfCount: 30 },
-                { title: `${res.tier} Essences`, noun: HARVEST_COPY.essences.noun })).join('')
-            : '<div class="empty">No Essences prices for this league yet.</div>';
-          renderIntoBody(shadow, html, 'Harvest swaps \u00b7 live poe.ninja prices');
-          status.title = 'Every essence of the tier is equally likely. ' + STATUS_TITLE;
-        } else {
-          const cfg = HARVEST_TABS[tab];
-          const copy = HARVEST_COPY[tab] || { name: cfg.label, noun: 'item' };
-          const [dataResult, lfData, itemData] = await Promise.all([
-            (cfg.useExchange ? fetchExchange(lg, cfg.type) : fetchItems(lg, cfg.type))
-              .catch(() => ({ lines: [], _unavailable: true })),
-            fetchLifeforce(lg),
-            cfg.useExchange ? fetchItems(lg, cfg.type).catch(() => ({ lines: [] })) : Promise.resolve({ lines: [] }),
-          ]);
-          if (stale()) return;
-          const itemIcons = {};
-          for (const l of (itemData.lines || [])) { if (l.name && l.icon) itemIcons[l.name] = l.icon; }
-          const enrichedLf = { ...lfData, icons: { ...itemIcons, ...(lfData.icons || {}) } };
-          const res = dataResult._unavailable ? null : processHarvest(dataResult, enrichedLf, cfg);
-          const empty = `<div class="empty">No ${escHtml(copy.name)} prices for this league yet.</div>`;
-          const html = res ? harvestBlockHtml(res, { noun: copy.noun, showProb: res.showProb, weightsNote: cfg.weightsNote }) : empty;
-          const weighted = !!cfg.weights;
-          renderIntoBody(shadow, html, weighted
-            ? 'Swap chances from ~2,000 real swaps recorded by lifewithoutpants_ (YouTube) \u00b7 live poe.ninja prices'
-            : 'Harvest swaps \u00b7 live poe.ninja prices');
-          if (!weighted) status.title = 'Swap chances are estimated from how often each one trades. ' + STATUS_TITLE;
-        }
-        done(tab);
+        const view = await TAB_BY_ID[tab].load(lg, env());
+        if (stale()) return;
+        views[tab] = view;
+        renderTab(tab);
+        renderedTab = tab;
       } catch (err) {
         if (stale()) return;
         console.warn('[GemCheck] load failed:', err, TAB_API_HINT[tab] || '');
@@ -1321,7 +1372,7 @@
       get activeTab() { return activeTab; },
       setLeague(lg, tab) {
         league = lg;
-        gemView = null;
+        views = {};
         renderedTab = null;
         updateLeagueBadge();
         loadTab(tab || activeTab);

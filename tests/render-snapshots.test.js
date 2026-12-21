@@ -1,6 +1,6 @@
 'use strict';
-// Panel HTML snapshots: Covens fixtures → loader process* → content.js
-// render*Html, built as loadTab() builds them (see tests/helpers/render.js).
+// Panel HTML snapshots: Covens fixtures → the content.js tab registry
+// (tab.load → tab.render), as loadTab() runs it (see tests/helpers/render.js).
 // They pin the exact markup so restructuring content.js can prove the
 // panel is unchanged. Intended changes: `npm run test:update`, review the diff.
 const test = require('node:test');
@@ -45,14 +45,14 @@ test('snapshot inputs are real data, not empty states', async () => {
 // ─── Synthetic states ───────────────────────────────────────────────────────
 // The Covens fixtures have no thin-market or empty panels, so these cases take
 // a real processGems / processHarvest result, alter a deep copy and render it
-// with the exported builders. Each also asserts the markup it is there for.
+// with the tab's own render. Each also asserts the markup it is there for.
 
 const bestColour = results => Object.values(results.colorStats).filter(Boolean)
   .sort((a, b) => b.poolEv - a.poolEv)[0].color;
 
 test('render snapshot: gems-low-liquidity', async () => {
-  const { ui, results, gemUi } = await R.gemsInput();
-  const r = plain(results);
+  const { tab, view, env } = await R.tabInput('gems');
+  const r = plain(view.results);
   const bingo = r.colorStats[bestColour(r)].bingo;
   Object.assign(bingo[1], { lowLiquidity: true, listingCount: 2 });
   Object.assign(bingo[2], { lowLiquidity: true, listingCount: 0 });
@@ -62,7 +62,7 @@ test('render snapshot: gems-low-liquidity', async () => {
   p0.variants.push({ ...p0.variants[0], name: p0.baseName + ' of Nothing', sellPrice: 0, best: false, lowLiquidity: false });
   p1.ev = 0;
   for (const v of p1.variants) Object.assign(v, { sellPrice: 0, best: false });
-  const html = ui.renderGemsHtml(r, gemUi);
+  const html = tab.render({ ...view, results: r }, { selected: null }, env).html;
   assert.match(html, /<div class="grow dim">/);
   assert.match(html, /<span class="liq" title="Few listings[^"]*">only 2 for sale<\/span>/);
   assert.match(html, /hardly any for sale/);
@@ -75,26 +75,27 @@ test('render snapshot: gems-low-liquidity', async () => {
 });
 
 test('render snapshot: gems-empty states', async () => {
-  const { ui, results, gemUi } = await R.gemsInput();
-  const none = ui.renderGemsHtml({ colorStats: {}, gemPicks: [] }, gemUi);
+  const { ui, tab, view, env } = await R.tabInput('gems');
+  const render = results => tab.render({ ...view, results }, { selected: null }, env).html;
+  const none = render({ colorStats: {}, gemPicks: [] });
   assert.equal(none, '<div class="empty">No prices for this league yet.</div>');
-  const r = plain(results);
+  const r = plain(view.results);
   r.colorStats[bestColour(r)].bingo = [];
   r.gemPicks = [];
-  const html = ui.renderGemsHtml(r, gemUi);
+  const html = render(r);
   assert.match(html, /<div class="empty">No prices yet<\/div>/);
   assert.doesNotMatch(html, /Best gems to transfigure/);
-  assert.equal(ui.renderSpecificHtml([], gemUi), '');
+  assert.equal(ui.renderSpecificHtml([], env), '');
   matchSnapshot('gems-no-bingo', html);
 });
 
 test('render snapshot: harvest-low-stash (player listings)', async () => {
-  const { ui, res, opt } = await R.harvestInput('catalysts');
-  const r = plain(res);
+  const { tab, view } = await R.tabInput('catalysts');
+  const r = plain(view.res);
   r.isExchange = false;
   Object.assign(r.items[0], { lowLiquidity: true, listingCount: 2 });
   Object.assign(r.items[r.items.length - 1], { lowLiquidity: true, listingCount: 0 });
-  const html = ui.harvestBlockHtml(r, opt);
+  const html = tab.render({ res: r }).html;
   assert.match(html, /<div class="hrow dim"/);
   assert.match(html, /<span class="liq" title="Few trades[^"]*">only 2 for sale<\/span>/);
   assert.match(html, /hardly any for sale/);
@@ -103,12 +104,12 @@ test('render snapshot: harvest-low-stash (player listings)', async () => {
 });
 
 test('render snapshot: harvest-low-exchange, nothing to swap', async () => {
-  const { ui, res, opt } = await R.harvestInput('delirium');
-  const r = plain(res);
+  const { tab, view } = await R.tabInput('delirium');
+  const r = plain(view.res);
   assert.notEqual(r.isExchange, false, 'delirium fixture is exchange data');
   Object.assign(r.items[0], { lowLiquidity: true });
   for (const i of r.items) i.swap = false;
-  const html = ui.harvestBlockHtml(r, opt);
+  const html = tab.render({ res: r }).html;
   assert.match(html, /<div class="hrow dim"/);
   assert.match(html, /<span class="liq" title="Few trades[^"]*">no recent trades<\/span>/);
   assert.match(html, /Not worth swapping anything right now/);
@@ -117,11 +118,13 @@ test('render snapshot: harvest-low-exchange, nothing to swap', async () => {
 });
 
 test('empty states of the harvest, essences, forbidden and bosses tabs', async () => {
-  const { ui, copy } = await R.harvestInput('catalysts');
-  // loadTab: an unavailable fetch (`_unavailable`) leaves res null.
-  assert.equal(R.harvestTabHtml(ui, null, null, copy), '<div class="empty">No Catalysts prices for this league yet.</div>');
-  assert.equal(R.essencesTabHtml(ui, []), '<div class="empty">No Essences prices for this league yet.</div>');
-  assert.equal(R.essencesTabHtml(ui, null), '<div class="empty">No Essences prices for this league yet.</div>');
+  const { ui } = R.setup();
+  const tab = id => ui.TABS.find(t => t.id === id);
+  // An unavailable fetch (`_unavailable`) leaves res null.
+  assert.equal(tab('catalysts').render({ res: null }).html, '<div class="empty">No Catalysts prices for this league yet.</div>');
+  assert.equal(tab('delirium').render({ res: null }).html, '<div class="empty">No Delirium Orbs prices for this league yet.</div>');
+  assert.equal(tab('essences').render({ tiers: [] }).html, '<div class="empty">No Essences prices for this league yet.</div>');
+  assert.equal(tab('essences').render({ tiers: null }).html, '<div class="empty">No Essences prices for this league yet.</div>');
   assert.equal(ui.renderFJewelsHtml(null), '<div class="empty">No Forbidden Jewel prices for this league yet.</div>');
   assert.equal(ui.renderFJewelsHtml({ flame: {}, flesh: {} }), '<div class="empty">No Forbidden Jewel prices for this league yet.</div>');
   const bosses = ui.renderBossesHtml([], { sort: 'best', dir: -1, open: null });
